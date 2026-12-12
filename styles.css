@@ -346,3 +346,4 @@ input,textarea,select{font:inherit;color:inherit}
 .toast.with-act{display:flex;align-items:center;gap:14px;text-align:left;padding:8px 8px 8px 16px}
 .toast .tact{color:#6CB4FF;font-weight:600;font-size:14px;padding:6px 10px;border-radius:9px;white-space:nowrap}
 @media (max-width:374px){ .tabbar button{font-size:9.5px} }
+.dialog .dacts.col{flex-direction:column}.dialog .dacts.col button+button{border-left:0;border-top:1px solid #E1E1E6}.dialog .scope-changes{margin-top:8px;font-weight:600;font-size:13px}

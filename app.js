@@ -1,6 +1,6 @@
-/* Мои финансы v1.0.7 · личный учёт платежей (оффлайн, PWA) */
+/* Мои финансы v1.0.8 · личный учёт платежей (оффлайн, PWA) */
 'use strict';
-const APP_VERSION = '1.0.7';
+const APP_VERSION = '1.0.8';
 const K = { db: 'mf.db.v1', settings: 'mf.settings.v1', queue: 'mf.queue.v1', notified: 'mf.notified.v1', token: 'mf.gtoken.v1' };
 const SECTIONS = { personal: 'Личное', work: 'Работа', other: 'Иное' };
 const SEC_COLORS = { personal: '#0A63D6', work: '#8B5CF6', other: '#C7C7CC' };
@@ -472,6 +472,39 @@ function toast(msg, ms = 2200, action = null) {
   clearTimeout(toast._t); toast._t = setTimeout(() => { r.innerHTML = ''; }, ms);
 }
 
+/* ---------- ежемесячный платёж: область применения изменений (v1.0.8) ---------- */
+function monthlyScheduleChanged(ex, data) {
+  if (data.date !== ex.date) return true;
+  if (!!data.remind !== !!ex.remind) return true;
+  if (!data.remind) return false;
+  return !!data.remindBefore1 !== !!ex.remindBefore1 || !!data.remindDay0 !== !!ex.remindDay0 || data.remindTime !== ex.remindTime;
+}
+function remindText(p) {
+  if (!p.remind) return 'выключено';
+  const parts = [];
+  if (p.remindBefore1) parts.push('за 1 день');
+  if (p.remindDay0) parts.push('в день оплаты');
+  return `${parts.join(' и ') || 'без срока'} в ${p.remindTime || '09:00'}`;
+}
+function askMonthlyScope(ex, data) {
+  return new Promise((resolve) => {
+    const lines = [];
+    if (data.date !== ex.date) lines.push(`Дата: ${dShort(ex.date)} → ${dShort(data.date)}`);
+    if (monthlyScheduleChanged({ date: ex.date, remind: ex.remind, remindBefore1: ex.remindBefore1, remindDay0: ex.remindDay0, remindTime: ex.remindTime }, { date: ex.date, remind: data.remind, remindBefore1: data.remindBefore1, remindDay0: data.remindDay0, remindTime: data.remindTime })) lines.push(`Напоминание: ${remindText(data)}`);
+    const el = document.createElement('div');
+    el.className = 'overlay center'; el.id = 'scopeOverlay';
+    el.innerHTML = `<div class="dialog" role="alertdialog" aria-modal="true" id="scopeDialog">
+      <div class="dbody"><div class="dic blue">${IC.bell || ''}</div><h3>Изменить ежемесячный платёж</h3>
+      <p>Это ежемесячный платёж. Применить изменение только к этому платежу или ко всем следующим тоже?</p>
+      ${lines.length ? `<p class="scope-changes">${lines.map(esc).join('<br>')}</p>` : ''}</div>
+      <div class="dacts col"><button type="button" class="ok" id="scopeSingle" data-scope="single">Только этот платёж</button><button type="button" class="ok" id="scopeAll" data-scope="all">Этот и все следующие</button><button type="button" id="scopeCancel" data-scope="cancel">Отмена</button></div></div>`;
+    document.body.appendChild(el);
+    const done = (v) => { el.remove(); resolve(v); };
+    el.querySelectorAll('button[data-scope]').forEach((b) => { b.onclick = () => done(b.dataset.scope === 'cancel' ? null : b.dataset.scope); });
+    el.onclick = (e) => { if (e.target === el) done(null); };
+  });
+}
+
 /* ---------- форма платежа ---------- */
 function openForm(id = null, presetDate = null, opts = {}) {
   const ex = id ? byId(id) : null;
@@ -514,7 +547,7 @@ function openForm(id = null, presetDate = null, opts = {}) {
   const close = () => closeModal();
   $('#fCancel').onclick = close;
   $('#formOverlay').onclick = (e) => { if (e.target.id === 'formOverlay') close(); };
-  const submit = () => {
+  const submit = async () => {
     const to = $('#fTo').value.trim(); const amount = parseAmount(amt.value); const date = $('#fDate').value || todayStr();
     let ok = true;
     $('#fiTo').classList.toggle('err', !to); if (!to) ok = false;
@@ -523,6 +556,12 @@ function openForm(id = null, presetDate = null, opts = {}) {
     const data = { to, amount, date, section: section || 'other', important: imp.checked, remind: rem.checked, remindBefore1: b1, remindDay0: d0, remindTime: $('#fTime').value || '09:00', monthly: $('#fMon').checked, comment: $('#fCm').value.trim() };
     if ($('#fStatus')) data.paid = stPaid;
     if (asPaid) data.paid = stPaid;
+    // v1.0.8: у ежемесячного платежа при смене даты или напоминания спрашиваем, на что распространить изменение
+    if (ex && ex.monthly && data.monthly && monthlyScheduleChanged(ex, data)) {
+      const scope = await askMonthlyScope(ex, data);
+      if (!scope) return;
+      savePayment(ex, data, { asPaid, scope }); close(); return;
+    }
     savePayment(ex, data, { asPaid }); close();
   };
   $('#fSave').onclick = submit; $('#fDone').onclick = submit;
@@ -541,16 +580,24 @@ function savePayment(ex, data, opts = {}) {
   } else {
     const wasMonthly = ex.monthly;
     const wasPaid = !!ex.paid;
+    const oldDate = ex.date;
+    const scope = opts.scope || null; // 'single' | 'all' | null (дата и напоминание не менялись)
     Object.assign(ex, data); touch(ex);
     if (ex.monthly && !ex.seriesId) { ex.seriesId = ex.id; }
-    if (ex.monthly) ex.seriesDay = parseDs(ex.date).d;
+    if (ex.monthly) {
+      // день серии: меняется только при «Этот и все следующие» с новой датой (или если у серии его ещё нет)
+      if (!wasMonthly || !ex.seriesDay || (scope === 'all' && ex.date !== oldDate)) ex.seriesDay = parseDs(ex.date).d;
+    }
     changed.push(ex.id);
-    if (ex.seriesId) {
+    if (ex.seriesId && scope !== 'single') {
       // будущие неоплаченные копии серии
-      const future = db.payments.filter((p) => p.seriesId === ex.seriesId && p.id !== ex.id && !p.deleted && !p.paid && p.date > ex.date);
+      const future = db.payments.filter((p) => p.seriesId === ex.seriesId && p.id !== ex.id && !p.deleted && !p.paid && monthOf(p.date) > monthOf(ex.date));
       future.forEach((p) => {
         if (!ex.monthly && wasMonthly) { p.deleted = true; }
-        else if (ex.monthly) { Object.assign(p, { to: ex.to, amount: ex.amount, section: ex.section, important: ex.important, remind: ex.remind, remindBefore1: ex.remindBefore1, remindDay0: ex.remindDay0, remindTime: ex.remindTime, comment: ex.comment, seriesDay: ex.seriesDay, date: dateInMonth(monthOf(p.date), ex.seriesDay) }); }
+        else if (ex.monthly) {
+          Object.assign(p, { to: ex.to, amount: ex.amount, section: ex.section, important: ex.important, comment: ex.comment });
+          if (scope === 'all') Object.assign(p, { remind: ex.remind, remindBefore1: ex.remindBefore1, remindDay0: ex.remindDay0, remindTime: ex.remindTime, seriesDay: ex.seriesDay, date: dateInMonth(monthOf(p.date), ex.seriesDay) });
+        }
         touch(p); changed.push(p.id);
       });
     }
@@ -953,7 +1000,7 @@ document.addEventListener('change', (e) => {
   if (['gClientId', 'pushUrl', 'vapidKey', 'pushToken', 'gMode'].includes(e.target.id)) readSettingsInputs();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && $('#modalRoot').innerHTML) { const c = $('#dlgCancel') || $('#fCancel'); if (c) c.click(); }
+  if (e.key === 'Escape' && ($('#scopeOverlay') || $('#modalRoot').innerHTML)) { const c = $('#scopeCancel') || $('#dlgCancel') || $('#fCancel'); if (c) c.click(); }
   if (e.key === 'Enter' && e.target.id === 'fTo') { e.preventDefault(); $('#fAmt').focus(); }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && $('#fSave')) $('#fSave').click();
 });
