@@ -1,6 +1,6 @@
-/* Мои финансы v1.0.5 · личный учёт платежей (оффлайн, PWA) */
+/* Мои финансы v1.0.7 · личный учёт платежей (оффлайн, PWA) */
 'use strict';
-const APP_VERSION = '1.0.6';
+const APP_VERSION = '1.0.7';
 const K = { db: 'mf.db.v1', settings: 'mf.settings.v1', queue: 'mf.queue.v1', notified: 'mf.notified.v1', token: 'mf.gtoken.v1' };
 const SECTIONS = { personal: 'Личное', work: 'Работа', other: 'Иное' };
 const SEC_COLORS = { personal: '#0A63D6', work: '#8B5CF6', other: '#C7C7CC' };
@@ -489,7 +489,7 @@ function openForm(id = null, presetDate = null, opts = {}) {
         <div class="fi"><label class="l">Раздел</label><div class="seg" id="fSec">${secBtns}</div><div class="hint">Если не выбрать, ставится Иное</div></div>
       </div>
       <div class="fgroup">
-        <div class="fi"><div class="swrow"><span class="ic" style="background:#FF6B2C">${IC.flag}</span><div class="tx"><b>Важное</b><small>Обязательное push-уведомление</small></div><label class="tgl orange"><input type="checkbox" id="fImp" ${f.important ? 'checked' : ''}><span></span></label></div></div>
+        <div class="fi"><div class="swrow"><span class="ic" style="background:#FF6B2C">${IC.flag}</span><div class="tx"><b>Важное</b><small>Отметка важности, напоминание включается отдельно</small></div><label class="tgl orange"><input type="checkbox" id="fImp" ${f.important ? 'checked' : ''}><span></span></label></div></div>
         <div class="fi"><div class="swrow"><span class="ic" style="background:var(--blue)">${IC.bell.replace('width="13" height="13"', 'width="16" height="16"')}</span><div class="tx"><b>Напомнить о платеже</b><small>Push-уведомление на iPhone и компьютер</small></div><label class="tgl"><input type="checkbox" id="fRem" ${f.remind ? 'checked' : ''}><span></span></label></div>
           <div class="rchips${f.remind ? '' : ' hidden'}" id="fRemOpts"><button type="button" class="rchip${f.remindBefore1 ? ' on' : ''}" id="fB1">За 1 день</button><button type="button" class="rchip${f.remindDay0 ? ' on' : ''}" id="fD0">В день оплаты</button><label class="rchip on">Время <input type="time" id="fTime" value="${esc(f.remindTime || '09:00')}"></label></div></div>
         <div class="fi"><div class="swrow"><div class="tx"><b>Ежемесячный платёж</b><small id="fMonHint">Повторять ${parseDs(f.date).d} числа каждого месяца</small></div><label class="tgl"><input type="checkbox" id="fMon" ${f.monthly ? 'checked' : ''}><span></span></label></div></div>
@@ -504,7 +504,7 @@ function openForm(id = null, presetDate = null, opts = {}) {
   if ($('#fStatus')) $('#fStatus').onclick = (e) => { const b = e.target.closest('button[data-st]'); if (!b) return; stPaid = b.dataset.st === 'paid'; $('#fStatus').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); };
   const imp = $('#fImp'), rem = $('#fRem');
   $('#fSec').onclick = (e) => { const b = e.target.closest('button[data-sec]'); if (!b) return; section = section === b.dataset.sec ? null : b.dataset.sec; $('#fSec').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.sec === section)); };
-  imp.onchange = () => { if (imp.checked && !rem.checked) { rem.checked = true; rem.onchange(); } };
+  // v1.0.7: «Важное» и «Напомнить о платеже» независимы, напоминание включается только вручную
   rem.onchange = () => { $('#fRemOpts').classList.toggle('hidden', !rem.checked); if (rem.checked && !b1 && !d0) { d0 = true; $('#fD0').classList.add('on'); } };
   $('#fB1').onclick = () => { b1 = !b1; $('#fB1').classList.toggle('on', b1); };
   $('#fD0').onclick = () => { d0 = !d0; $('#fD0').classList.toggle('on', d0); };
