@@ -1,9 +1,12 @@
-/* Мои финансы v1.0.8 · личный учёт платежей (оффлайн, PWA) */
+/* Мои финансы v1.0.9 · личный учёт платежей (оффлайн, PWA) */
 'use strict';
-const APP_VERSION = '1.0.8';
+const APP_VERSION = '1.0.9';
 const K = { db: 'mf.db.v1', settings: 'mf.settings.v1', queue: 'mf.queue.v1', notified: 'mf.notified.v1', token: 'mf.gtoken.v1' };
-const SECTIONS = { personal: 'Личное', work: 'Работа', other: 'Иное' };
-const SEC_COLORS = { personal: '#0A63D6', work: '#8B5CF6', other: '#C7C7CC' };
+const SECTIONS = { personal: 'Личное', work: 'Работа', other: 'Иное', loan: 'Займ' };
+const EXP_KEYS = ['personal', 'work', 'other']; // разделы, входящие в затраты (займ сюда не входит)
+const SEC_HINT = 'Если не выбрать, ставится Иное';
+const LOAN_HINT = 'Возврат займа не учитывается в расходах и идёт отдельной строкой в отчёте';
+const SEC_COLORS = { personal: '#0A63D6', work: '#8B5CF6', other: '#C7C7CC', loan: '#0E9F8E' };
 const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const MONTHS_GEN = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 const MONTHS_SHORT = ['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'];
@@ -131,7 +134,13 @@ function applyFilters(list, withSearch = true) {
   }
   return r;
 }
-function stats(list) {
+const costList = (list) => (ui.filter === 'loan' ? list : list.filter((p) => p.section !== 'loan'));
+function loanStats(list) {
+  const l = list.filter((p) => p.section === 'loan'), sum = (a) => a.reduce((s, p) => s + (+p.amount || 0), 0);
+  return { total: sum(l), paidSum: sum(l.filter((p) => p.paid)), leftSum: sum(l.filter((p) => !p.paid)), count: l.length };
+}
+function stats(all, withLoan = false) {
+  const list = withLoan ? all : all.filter((p) => p.section !== 'loan');
   const paid = list.filter((p) => p.paid), left = list.filter((p) => !p.paid);
   const sum = (a) => a.reduce((s, p) => s + (+p.amount || 0), 0);
   const total = sum(list), paidSum = sum(paid), leftSum = sum(left);
@@ -217,13 +226,13 @@ function kpisHtml(st) {
 function renderPayments() {
   const all = monthPayments(ui.month);
   const scoped = applyFilters(all, false);
-  const st = stats(scoped);
+  const st = stats(scoped, ui.filter === 'loan');
   const visible = applyFilters(all, true);
   const up = visible.filter((p) => !p.paid).sort(sortUpcoming);
   const paid = visible.filter((p) => p.paid).sort(sortPaid);
   const hasAny = live().length > 0;
   const hasExamples = live().some((p) => p.example);
-  const chips = [['all', 'Все'], ['personal', 'Личное'], ['work', 'Работа'], ['other', 'Иное']]
+  const chips = [['all', 'Все'], ['personal', 'Личное'], ['work', 'Работа'], ['other', 'Иное'], ['loan', 'Займ']]
     .map(([k, l]) => `<button class="chip sec-chip${ui.filter === k ? ' on' : ''}" data-action="filter" data-f="${k}">${l}</button>`).join('');
   let emptyUp = ui.search || ui.filter !== 'all' || ui.important ? 'Ничего не найдено' : (paid.length ? '<b>Все платежи за месяц оплачены</b>Оплаченные платежи во вкладке «Оплаты»' : '<b>Нет предстоящих платежей</b>Нажмите «+», чтобы добавить платёж');
   if (!hasAny) emptyUp = `<b>Пока нет ни одного платежа</b>Нажмите «+», чтобы добавить первый платёж.<div class="btns"><button class="btn primary" data-action="new">${IC.plus} Добавить платёж</button><button class="btn ghost" data-action="loadExample" id="loadExampleBtn">Загрузить пример данных</button></div>`;
@@ -234,9 +243,9 @@ function renderPayments() {
       <div class="chips">${chips}<button class="chip imp${ui.important ? ' on' : ''}" data-action="importantFilter" id="impChip">Важное</button></div>
       <label class="search">${IC.search}<input id="searchInput" type="search" placeholder="Поиск по названию или комментарию" value="${esc(ui.search)}" autocomplete="off" enterkeyhint="search">${ui.search ? '<button class="clr" data-action="clearSearch" aria-label="Очистить">✕</button>' : ''}</label>
     </div>
-    <div class="sec"><h2>Предстоящие</h2><span>${payWord(up.length)}${isDesktop() && up.length ? ' · ' + rub(up.reduce((s, p) => s + p.amount, 0)) : ''}</span></div>
+    <div class="sec"><h2>Предстоящие</h2><span>${payWord(up.length)}${isDesktop() && up.length ? ' · ' + rub(costList(up).reduce((s, p) => s + p.amount, 0)) : ''}</span></div>
     <div class="mb" id="upcomingList">${listHtml(up, emptyUp)}</div>
-    ${paid.length ? `<div class="paidlink mb" id="paidLink"><button class="linkrow" data-action="view" data-view="paid"><span class="pl-ic">${IC.checkSm}</span><span class="pl-tx">Оплачено за ${MONTHS[parseDs(ui.month + '-01').m - 1].toLowerCase()}: ${paidWord(paid.length)}</span><b>${rub(paid.reduce((s, q) => s + q.amount, 0))}</b><span class="pl-ar">›</span></button></div>` : ''}`;
+    ${paid.length ? `<div class="paidlink mb" id="paidLink"><button class="linkrow" data-action="view" data-view="paid"><span class="pl-ic">${IC.checkSm}</span><span class="pl-tx">Оплачено за ${MONTHS[parseDs(ui.month + '-01').m - 1].toLowerCase()}: ${costList(paid).length ? paidWord(costList(paid).length) : 'возврат займа'}</span><b>${rub((costList(paid).length ? costList(paid) : paid).reduce((s, q) => s + q.amount, 0))}</b><span class="pl-ar">›</span></button></div>` : ''}`;
 }
 
 /* ---------- экран «Оплаты» ---------- */
@@ -244,11 +253,11 @@ function renderPaid() {
   const all = monthPayments(ui.month);
   const list = applyFilters(all, true).filter((p) => p.paid).sort(sortPaid);
   const scoped = applyFilters(all, false);
-  const st = stats(scoped);
-  const chips = [['all', 'Все'], ['personal', 'Личное'], ['work', 'Работа'], ['other', 'Иное']]
+  const st = stats(scoped, ui.filter === 'loan');
+  const chips = [['all', 'Все'], ['personal', 'Личное'], ['work', 'Работа'], ['other', 'Иное'], ['loan', 'Займ']]
     .map(([k, l]) => `<button class="chip sec-chip${ui.filter === k ? ' on' : ''}" data-action="filter" data-f="${k}">${l}</button>`).join('');
   let empty = ui.search || ui.filter !== 'all' || ui.important ? 'Ничего не найдено' : '<b>Пока нет оплат за этот месяц</b>Отметьте платёж оплаченным во вкладке «Платежи» или добавьте оплату здесь';
-  const bySec = Object.keys(SECTIONS).map((k) => ({ k, sum: list.filter((p) => p.section === k).reduce((s, p) => s + p.amount, 0) })).filter((x) => x.sum > 0);
+  const bySec = Object.keys(SECTIONS).map((k) => ({ k, sum: costList(list).filter((p) => p.section === k).reduce((s, p) => s + p.amount, 0) })).filter((x) => x.sum > 0);
   return `${mhead('Оплаты')}${dtop('Оплаты')}
     <div class="kpis kpis2">
       <div class="kpi g"><div class="l">Оплачено за месяц</div><div class="v" id="paidKpiSum">${rub(st.paidSum)}</div><div class="s">${paidWord(st.paidCount)}</div></div>
@@ -259,7 +268,7 @@ function renderPaid() {
       <div class="chips">${chips}<button class="chip imp${ui.important ? ' on' : ''}" data-action="importantFilter" id="impChip">Важное</button></div>
       <label class="search">${IC.search}<input id="searchInput" type="search" placeholder="Поиск по названию или комментарию" value="${esc(ui.search)}" autocomplete="off" enterkeyhint="search">${ui.search ? '<button class="clr" data-action="clearSearch" aria-label="Очистить">✕</button>' : ''}</label>
     </div>
-    <div class="sec"><h2>Оплачено</h2><span>${list.length ? paidWord(list.length) + ' · ' + rub(list.reduce((s, p) => s + p.amount, 0)) : ''}</span></div>
+    <div class="sec"><h2>Оплачено</h2><span>${costList(list).length ? paidWord(costList(list).length) + ' · ' + rub(costList(list).reduce((s, p) => s + p.amount, 0)) : ''}</span></div>
     <div class="mb" id="paidList">${listHtml(list, empty)}</div>
     ${bySec.length > 1 ? `<div class="paidsecs" id="paidSecs">${bySec.map((x) => `<span><i style="background:${SEC_COLORS[x.k]}"></i>${SECTIONS[x.k]} <b>${rub(x.sum)}</b></span>`).join('')}</div>` : ''}`;
 }
@@ -290,8 +299,8 @@ function calendarHtml(big = false) {
 }
 function dayListHtml(compact = false) {
   const its = applyFilters(live().filter((p) => p.date === ui.selDate), false).sort((a, b) => a.paid - b.paid || sortUpcoming(a, b));
-  const sum = its.reduce((s, p) => s + p.amount, 0);
-  const head = `${dLong(ui.selDate)} · ${its.length ? payWord(its.length) + ' на ' + rub(sum) : 'платежей нет'}`;
+  const costs = costList(its), sum = costs.reduce((s, p) => s + p.amount, 0), loanSum = its.filter((p) => p.section === 'loan' && ui.filter !== 'loan').reduce((s, p) => s + p.amount, 0);
+  const head = `${dLong(ui.selDate)} · ${its.length ? payWord(its.length) + ' на ' + rub(sum) + (loanSum ? ' + займ ' + rub(loanSum) : '') : 'платежей нет'}`;
   const rows = its.map((p) => `<div class="row${p.paid ? ' paid' : ''}" data-action="edit" data-id="${esc(p.id)}">
       <button class="chk${p.paid ? ' done' : ''}" data-action="toggle" data-id="${esc(p.id)}" aria-label="Отметить"></button>
       <div class="r-main"><div class="r-top"><span class="who">${esc(p.to)}</span>${p.important ? '<span class="tag imp">Важное</span>' : ''}${p.remind && !p.paid ? `<span class="bell">${IC.bell}</span>` : ''}</div>
@@ -308,7 +317,7 @@ function renderCalendar() {
 /* ---------- отчёт ---------- */
 function donutSvg(st, size = 128, stroke = 18) {
   const r = (size - stroke) / 2, c = 2 * Math.PI * r; let acc = 0; let segs = '';
-  const keys = Object.keys(SECTIONS);
+  const keys = EXP_KEYS;
   if (st.total > 0) {
     keys.forEach((k) => {
       const v = st.bySec[k].sum; if (!v) return;
@@ -321,7 +330,7 @@ function donutSvg(st, size = 128, stroke = 18) {
     <div class="c"><b>${rub(st.total)}</b><small>всего</small></div></div>`;
 }
 function sectionsPanel(st) {
-  const keys = Object.keys(SECTIONS);
+  const keys = EXP_KEYS;
   return `<div class="panel" id="sectionsPanel"><div class="ptitle"><b>По разделам</b><span>${monthTitle(ui.month)}</span></div>
     <div class="donutwrap">${donutSvg(st)}
       <div class="dleg">${keys.map((k) => `<div data-sec="${k}"><span class="sq" style="background:${SEC_COLORS[k]}"></span>${SECTIONS[k]}<b>${rub(st.bySec[k].sum)}</b></div>`).join('')}</div></div>
@@ -330,7 +339,8 @@ function sectionsPanel(st) {
 }
 function renderReport() {
   const st = stats(monthPayments(ui.month));
-  const keys = Object.keys(SECTIONS);
+  const ln = loanStats(monthPayments(ui.month));
+  const keys = EXP_KEYS;
   const pctOf = (v) => st.total ? Math.round(v / st.total * 100) : 0;
   const [, mm] = ui.month.split('-').map(Number);
   return `${mhead('Отчёт')}${dtop('Отчёт')}
@@ -343,12 +353,18 @@ function renderReport() {
       <div class="rep-row"><span>Осталось оплатить<small>${payWord(st.leftCount)}</small></span><b style="color:var(--orange-t)" id="repLeft">${rub(st.leftSum)}</b></div>
       <div class="rep-row"><span>Затраты за месяц<small>всего ${payWord(st.count)}</small></span><b id="repTotal">${rub(st.total)}</b></div>
     </div>
-    <div class="sec"><h2>По разделам</h2></div>
+    <div class="sec"><h2>По разделам</h2><span>без займа</span></div>
     <div class="panel mb" id="repSections">
       <div class="donutwrap">${donutSvg(st, 120, 16)}
       <div class="dleg">${keys.map((k) => `<div data-sec="${k}"><span class="sq" style="background:${SEC_COLORS[k]}"></span>${SECTIONS[k]}<b>${rub(st.bySec[k].sum)}</b><small>${pctOf(st.bySec[k].sum)}%</small></div>`).join('')}</div></div>
       <div class="stack">${keys.map((k) => st.bySec[k].sum ? `<i style="width:${pctOf(st.bySec[k].sum)}%;background:${SEC_COLORS[k]}"></i>` : '').join('')}</div>
       <div class="secgrid">${keys.map((k) => `<div><span class="sq" style="background:${SEC_COLORS[k]}"></span>${SECTIONS[k]}<b>${rub(st.bySec[k].sum)}</b><small>${payWord(st.bySec[k].count)} · ${pctOf(st.bySec[k].sum)}%</small></div>`).join('')}</div>
+    </div>
+    <div class="sec"><h2>Возврат займа</h2><span>отдельно от затрат</span></div>
+    <div class="panel mb loanpanel" id="repLoan">
+      <div class="rep-row"><span>Возврат займа<small>${ln.count ? payWord(ln.count) : 'не входит в затраты'}</small></span><b id="repLoanTotal" style="color:var(--loan-t)">${rub(ln.total)}</b></div>
+      <div class="loansub" id="repLoanSub">${ln.count ? `возвращено ${rub(ln.paidSum)} · осталось ${rub(ln.leftSum)}` : '0 ₽ · не учитывается в расходах'}</div>
+      ${ln.count ? '<div class="loansub dim">Эта сумма не входит в затраты за месяц</div>' : ''}
     </div>
   </div><div>
     <div class="sec"><h2>Экспорт и копии</h2></div>
@@ -427,7 +443,7 @@ function renderRight() {
 }
 function renderSide() {
   const all = monthPayments(ui.month);
-  const items = [['all', 'Все', '#1C1C1E'], ['personal', 'Личное', SEC_COLORS.personal], ['work', 'Работа', SEC_COLORS.work], ['other', 'Иное', SEC_COLORS.other]];
+  const items = [['all', 'Все', '#1C1C1E'], ['personal', 'Личное', SEC_COLORS.personal], ['work', 'Работа', SEC_COLORS.work], ['other', 'Иное', SEC_COLORS.other], ['loan', 'Займ', SEC_COLORS.loan]];
   $('#sideFilters').innerHTML = items.map(([k, l, c]) => `<button class="${ui.filter === k ? 'on' : ''}" data-action="filter" data-f="${k}"><i style="background:${c}"></i>${l}<span class="cnt">${k === 'all' ? all.length : all.filter((p) => p.section === k).length}</span></button>`).join('');
   document.querySelectorAll('[data-view]').forEach((b) => { if (b.closest('.nav') || b.closest('.tabbar')) b.classList.toggle('on', b.dataset.view === ui.view); });
   const nb = $('#newBtnSide');
@@ -519,7 +535,7 @@ function openForm(id = null, presetDate = null, opts = {}) {
         <div class="fi" id="fiAmt"><label class="l" for="fAmt">Сумма</label><div class="amtwrap"><input id="fAmt" type="text" inputmode="decimal" placeholder="0" value="${f.amount ? esc(fmtNum(f.amount)) : ''}" autocomplete="off"><span>₽</span></div></div>
         <div class="fi"><label class="l" for="fDate">Дата оплаты</label><input id="fDate" type="date" value="${esc(f.date)}"></div>
         ${ex || asPaid ? `<div class="fi"><label class="l">Статус</label><div class="seg" id="fStatus"><button type="button" data-st="pending" class="${ex ? (ex.paid ? '' : 'on') : ''}">Не оплачен</button><button type="button" data-st="paid" class="${ex ? (ex.paid ? 'on' : '') : 'on'}">Оплачен</button></div></div>` : ''}
-        <div class="fi"><label class="l">Раздел</label><div class="seg" id="fSec">${secBtns}</div><div class="hint">Если не выбрать, ставится Иное</div></div>
+        <div class="fi"><label class="l">Раздел</label><div class="seg" id="fSec">${secBtns}</div><div class="hint" id="fSecHint">${f.section === 'loan' ? LOAN_HINT : SEC_HINT}</div></div>
       </div>
       <div class="fgroup">
         <div class="fi"><div class="swrow"><span class="ic" style="background:#FF6B2C">${IC.flag}</span><div class="tx"><b>Важное</b><small>Отметка важности, напоминание включается отдельно</small></div><label class="tgl orange"><input type="checkbox" id="fImp" ${f.important ? 'checked' : ''}><span></span></label></div></div>
@@ -536,7 +552,7 @@ function openForm(id = null, presetDate = null, opts = {}) {
   let stPaid = ex ? !!ex.paid : asPaid;
   if ($('#fStatus')) $('#fStatus').onclick = (e) => { const b = e.target.closest('button[data-st]'); if (!b) return; stPaid = b.dataset.st === 'paid'; $('#fStatus').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); };
   const imp = $('#fImp'), rem = $('#fRem');
-  $('#fSec').onclick = (e) => { const b = e.target.closest('button[data-sec]'); if (!b) return; section = section === b.dataset.sec ? null : b.dataset.sec; $('#fSec').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.sec === section)); };
+  $('#fSec').onclick = (e) => { const b = e.target.closest('button[data-sec]'); if (!b) return; section = section === b.dataset.sec ? null : b.dataset.sec; $('#fSec').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.sec === section)); $('#fSecHint').textContent = section === 'loan' ? LOAN_HINT : SEC_HINT; };
   // v1.0.7: «Важное» и «Напомнить о платеже» независимы, напоминание включается только вручную
   rem.onchange = () => { $('#fRemOpts').classList.toggle('hidden', !rem.checked); if (rem.checked && !b1 && !d0) { d0 = true; $('#fD0').classList.add('on'); } };
   $('#fB1').onclick = () => { b1 = !b1; $('#fB1').classList.toggle('on', b1); };
@@ -705,7 +721,8 @@ function importJsonFile(file) {
     const t = nowMs(); const ids = new Set(arr.map((p) => p.id)); const changed = [];
     db.payments.forEach((p) => { if (!ids.has(p.id) && !p.deleted) { p.deleted = true; p.updatedAt = t; changed.push(p.id); } });
     const keep = db.payments.filter((p) => !ids.has(p.id));
-    const incoming = arr.map((p) => Object.assign(makePayment({}), p, { updatedAt: t }));
+    const secKey = (v) => (SECTIONS[v] ? v : (Object.keys(SECTIONS).find((k) => SECTIONS[k].toLowerCase() === String(v || '').trim().toLowerCase()) || 'other'));
+    const incoming = arr.map((p) => Object.assign(makePayment({}), p, { section: secKey(p.section), updatedAt: t }));
     db.payments = keep.concat(incoming); incoming.forEach((p) => changed.push(p.id));
     persist(changed); toast('Данные восстановлены'); render();
   };

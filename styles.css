@@ -3,7 +3,7 @@
   --bg:#F5F5F7; --card:#fff; --text:#1C1C1E; --text2:#3A3A3C; --muted:#8E8E93; --muted2:#636366;
   --line:#EFEFF1; --blue:#0A63D6; --blue-bg:#EAF2FF; --green:#34C759; --green-t:#248A3D; --green-bg:#E6F7EB;
   --orange:#FF9500; --orange-t:#C77700; --orange-bg:#FFF4E0; --red:#FF3B30; --red-bg:#FFECEB;
-  --violet:#8B5CF6; --violet-t:#6B46C1; --violet-bg:#F1ECFB; --gray-tag:#F0F0F2; --gray-dot:#C7C7CC;
+  --loan:#0E9F8E; --loan-t:#0B7F72; --loan-bg:#E3F5F2; --violet:#8B5CF6; --violet-t:#6B46C1; --violet-bg:#F1ECFB; --gray-tag:#F0F0F2; --gray-dot:#C7C7CC;
   --radius:16px; --shadow:0 1px 3px rgba(0,0,0,.04);
   --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px);
   --sal:env(safe-area-inset-left,0px); --sar:env(safe-area-inset-right,0px);
@@ -88,6 +88,7 @@ input,textarea,select{font:inherit;color:inherit}
 .tag.personal{background:var(--blue-bg);color:var(--blue)}
 .tag.work{background:var(--violet-bg);color:var(--violet-t)}
 .tag.other{background:var(--gray-tag);color:var(--muted2)}
+.tag.loan{background:var(--loan-bg);color:var(--loan-t)}
 .tag.month{background:var(--orange-bg);color:#B26A00}
 .tag.imp{background:var(--red-bg);color:#D70015}
 .tag.ex{background:#F2F2F7;color:var(--muted);border:1px dashed #C7C7CC}
@@ -232,7 +233,7 @@ input,textarea,select{font:inherit;color:inherit}
 .fi.err label.l{color:var(--red)}
 .fi input[type=date],.fi input[type=time]{-webkit-appearance:none;appearance:none;min-height:24px}
 .seg{display:flex;background:#EEEEF0;border-radius:10px;padding:2px;gap:2px;margin-top:4px}
-.seg button{flex:1;padding:7px 4px;border-radius:8px;font-size:14px;font-weight:500;color:var(--text2)}
+.seg button{flex:1;min-width:0;padding:7px 2px;white-space:nowrap;border-radius:8px;font-size:14px;font-weight:500;color:var(--text2)}
 .seg button.on{background:#fff;color:var(--blue);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.1)}
 .hint{font-size:12px;color:var(--muted);margin-top:6px}
 .swrow{display:flex;align-items:center;gap:12px}
@@ -347,3 +348,6 @@ input,textarea,select{font:inherit;color:inherit}
 .toast .tact{color:#6CB4FF;font-weight:600;font-size:14px;padding:6px 10px;border-radius:9px;white-space:nowrap}
 @media (max-width:374px){ .tabbar button{font-size:9.5px} }
 .dialog .dacts.col{flex-direction:column}.dialog .dacts.col button+button{border-left:0;border-top:1px solid #E1E1E6}.dialog .scope-changes{margin-top:8px;font-weight:600;font-size:13px}
+.loanpanel{border-left:4px solid var(--loan)}
+.loansub{font-size:13.5px;color:var(--loan-t);font-weight:600;padding:0 0 4px}
+.loansub.dim{color:var(--muted);font-weight:500;font-size:12.5px}
