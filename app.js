@@ -1,6 +1,6 @@
-/* Мои финансы v1.1.0 · личный учёт платежей (оффлайн, PWA) */
+/* Мои финансы v1.1.1 · личный учёт платежей (оффлайн, PWA) */
 'use strict';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const K = { db: 'mf.db.v1', settings: 'mf.settings.v1', queue: 'mf.queue.v1', notified: 'mf.notified.v1', token: 'mf.gtoken.v1' };
 const SECTIONS = { personal: 'Личное', work: 'Работа', other: 'Иное', loan: 'Займ' };
 const EXP_KEYS = ['personal', 'work', 'other']; // разделы, входящие в затраты (займ сюда не входит)
@@ -221,11 +221,22 @@ function mhead(title, withMonth = true) {
   return withMonth ? `<div class="mhead"><h1>${title}</h1></div><div class="mhead-sub">${monthbar()}${pill}</div>` : `<div class="mhead"><h1>${title}</h1>${pill}</div>`;
 }
 function dtop(title, withMonth = true) { return `<div class="dtop"><h1>${title}</h1>${withMonth ? monthbar() : ''}</div>`; }
-function kpisHtml(st) {
+// v1.1.1: займы месяца для третьей карточки (учитывает только фильтр «Важное», не зависит от фильтра раздела и поиска)
+function monthLoanKpi() {
+  let list = monthPayments(ui.month);
+  if (ui.important) list = list.filter((p) => p.important);
+  return loanStats(list);
+}
+function loanKpiSub(ls) {
+  if (ls.leftCount > 0 && ls.paidSum === 0) return payWord(ls.leftCount);
+  if (ls.paidSum > 0) return 'возвращено ' + rub(ls.paidSum);
+  return 'нет займов';
+}
+function kpisHtml(st, ls = monthLoanKpi()) {
   return `<div class="kpis">
     <div class="kpi g"><div class="l">Оплачено</div><div class="v" id="kpiPaid">${rub(st.paidSum)}</div><div class="s">${paidWord(st.paidCount)}</div></div>
     <div class="kpi o"><div class="l">${isDesktop() ? 'Осталось оплатить' : 'Осталось'}</div><div class="v" id="kpiLeft">${rub(st.leftSum)}</div><div class="s">${payWord(st.leftCount)}</div></div>
-    <div class="kpi"><div class="l">Всего за месяц</div><div class="v" id="kpiTotal">${rub(st.total)}</div><div class="s">Оплачено ${st.pct}%</div></div>
+    <div class="kpi t" id="kpiLoanCard"><div class="l">Займ</div><div class="v" id="kpiLoan">${rub(ls.leftSum)}</div><div class="s" id="kpiLoanSub">${loanKpiSub(ls)}</div></div>
   </div>`;
 }
 
@@ -501,12 +512,21 @@ function renderSyncBadges() {
 }
 
 /* ---------- рендер ---------- */
+// v1.1.1: если сумма или подпись не помещается в карточку (узкий экран, крупные суммы), шрифт чуть уменьшается без обрезки
+function fitKpis() {
+  document.querySelectorAll('#main .kpis .kpi .v, #main .kpis .kpi .s').forEach((el) => {
+    el.style.fontSize = '';
+    let size = parseFloat(getComputedStyle(el).fontSize);
+    for (let i = 0; i < 16 && el.clientWidth > 0 && el.scrollWidth > el.clientWidth; i++) { size -= 0.5; el.style.fontSize = size + 'px'; }
+  });
+}
 function render() {
   ensureSeriesUpTo(ui.month);
   const main = $('#main');
   const focusSearch = document.activeElement && document.activeElement.id === 'searchInput';
   const caret = focusSearch ? document.activeElement.selectionStart : 0;
   main.innerHTML = ({ payments: renderPayments, paid: renderPaid, calendar: renderCalendar, report: renderReport, settings: renderSettings }[ui.view] || renderPayments)();
+  fitKpis();
   $('#fab').classList.toggle('hidden', ui.view === 'settings');
   renderRight(); renderSide();
   if (focusSearch) { const i = $('#searchInput'); if (i) { i.focus(); try { i.setSelectionRange(caret, caret); } catch (_) {} } }
@@ -1080,7 +1100,7 @@ document.addEventListener('visibilitychange', () => {
   if (queue.length) syncNow();
 });
 let lastBp = isDesktop();
-window.addEventListener('resize', () => { const d = isDesktop(); if (d !== lastBp) { lastBp = d; render(); } });
+window.addEventListener('resize', () => { const d = isDesktop(); if (d !== lastBp) { lastBp = d; render(); } else fitKpis(); });
 
 /* ---------- старт ---------- */
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
