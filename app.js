@@ -1,6 +1,6 @@
-/* Мои финансы v1.0.9 · личный учёт платежей (оффлайн, PWA) */
+/* Мои финансы v1.1.0 · личный учёт платежей (оффлайн, PWA) */
 'use strict';
-const APP_VERSION = '1.0.9';
+const APP_VERSION = '1.1.0';
 const K = { db: 'mf.db.v1', settings: 'mf.settings.v1', queue: 'mf.queue.v1', notified: 'mf.notified.v1', token: 'mf.gtoken.v1' };
 const SECTIONS = { personal: 'Личное', work: 'Работа', other: 'Иное', loan: 'Займ' };
 const EXP_KEYS = ['personal', 'work', 'other']; // разделы, входящие в затраты (займ сюда не входит)
@@ -58,7 +58,7 @@ let queue = load(K.queue, []);
 save(K.settings, settings);
 
 const ui = {
-  view: 'payments', month: curMonth(), filter: 'all', important: false, search: '',
+  view: 'payments', month: curMonth(), reportPeriod: 'month', filter: 'all', important: false, search: '',
   selDate: todayStr(), syncing: false, online: navigator.onLine
 };
 
@@ -92,8 +92,8 @@ function makePayment(data) {
 function touch(p) { p.updatedAt = nowMs(); return p; }
 
 // Ежемесячные: создаём копии до нужного месяца, детерминированные id защищают от дублей (в т.ч. между устройствами)
-function ensureSeriesUpTo(mk) {
-  const changed = [];
+function planSeries(mk, guardMax = 24) {
+  const out = [];
   const series = new Map();
   for (const p of db.payments) { if (p.seriesId) { if (!series.has(p.seriesId)) series.set(p.seriesId, []); series.get(p.seriesId).push(p); } }
   for (const [sid, items] of series) {
@@ -103,7 +103,7 @@ function ensureSeriesUpTo(mk) {
     if (!last.monthly) continue;
     let m = shiftMonth(monthOf(last.date), 1);
     let guard = 0;
-    while (m <= mk && guard < 24) {
+    while (m <= mk && guard < guardMax) {
       guard++;
       const exists = items.some((p) => monthOf(p.date) === m);
       if (!exists) {
@@ -114,13 +114,20 @@ function ensureSeriesUpTo(mk) {
             important: last.important, remind: last.remind, remindBefore1: last.remindBefore1, remindDay0: last.remindDay0, remindTime: last.remindTime,
             monthly: true, seriesId: sid, seriesDay: last.seriesDay, comment: last.comment, example: last.example
           });
-          db.payments.push(copy); items.push(copy); changed.push(id);
+          out.push(copy); items.push(copy);
         }
       }
       m = shiftMonth(m, 1);
     }
   }
-  if (changed.length) persist(changed);
+  return out;
+}
+function ensureSeriesUpTo(mk) {
+  const created = planSeries(mk);
+  if (!created.length) return [];
+  created.forEach((c) => db.payments.push(c));
+  const changed = created.map((c) => c.id);
+  persist(changed);
   return changed;
 }
 function monthPayments(mk) { return live().filter((p) => monthOf(p.date) === mk); }
@@ -137,7 +144,7 @@ function applyFilters(list, withSearch = true) {
 const costList = (list) => (ui.filter === 'loan' ? list : list.filter((p) => p.section !== 'loan'));
 function loanStats(list) {
   const l = list.filter((p) => p.section === 'loan'), sum = (a) => a.reduce((s, p) => s + (+p.amount || 0), 0);
-  return { total: sum(l), paidSum: sum(l.filter((p) => p.paid)), leftSum: sum(l.filter((p) => !p.paid)), count: l.length };
+  return { total: sum(l), paidSum: sum(l.filter((p) => p.paid)), leftSum: sum(l.filter((p) => !p.paid)), count: l.length, paidCount: l.filter((p) => p.paid).length, leftCount: l.filter((p) => !p.paid).length };
 }
 function stats(all, withLoan = false) {
   const list = withLoan ? all : all.filter((p) => p.section !== 'loan');
@@ -337,22 +344,66 @@ function sectionsPanel(st) {
     <div class="progress" style="margin-top:16px"><i style="width:${st.pct}%"></i></div>
     <div class="rep-row" style="border:0;padding:4px 0 0;font-size:13px"><span>Оплачено ${rub(st.paidSum)}</span><b>${st.pct}%</b></div></div>`;
 }
+/* ---------- отчёт: периоды (месяц / квартал / год) ---------- */
+const REP_STEP = { month: 1, quarter: 3, year: 12 };
+const quarterStart = (mk) => { const [y, m] = mk.split('-').map(Number); return `${y}-${pad(Math.floor((m - 1) / 3) * 3 + 1)}`; };
+// Плановые копии ежемесячных платежей считаются «на лету» и не записываются в базу (запись делает только ensureSeriesUpTo при открытии месяца)
+function reportInfo() {
+  const kind = ui.reportPeriod;
+  const [y, m] = ui.month.split('-').map(Number);
+  const q = Math.floor((m - 1) / 3) + 1;
+  let first, n, label, sub, file;
+  if (kind === 'year') { first = `${y}-01`; n = 12; label = `${y} год`; sub = '12 месяцев'; file = `moi-finansy-${y}.csv`; }
+  else if (kind === 'quarter') { first = quarterStart(ui.month); n = 3; label = `${q} квартал ${y}`; sub = Array.from({ length: 3 }, (_, i) => MONTHS_SHORT[(q - 1) * 3 + i]).join(', '); file = `moi-finansy-${y}-Q${q}.csv`; }
+  else { first = ui.month; n = 1; label = monthTitle(ui.month); sub = ''; file = `moi-finansy-${ui.month}.csv`; }
+  const mks = Array.from({ length: n }, (_, i) => shiftMonth(first, i));
+  const plan = planSeries(mks[n - 1], 600);
+  const byMonth = {};
+  mks.forEach((mk) => { byMonth[mk] = monthPayments(mk).concat(plan.filter((p) => monthOf(p.date) === mk)); });
+  const list = mks.flatMap((mk) => byMonth[mk]);
+  return { kind, mks, byMonth, list, label, title: label.toLowerCase(), sub, file };
+}
+function repMonthRow(mk, list) {
+  const st = stats(list), ln = loanStats(list);
+  return `<button class="mrow${list.length ? '' : ' zero'}" data-action="rdrill" data-mk="${mk}" id="repM-${mk}" aria-label="Открыть ${MONTHS[Number(mk.slice(5)) - 1].toLowerCase()}">
+    <span class="mn">${MONTHS[Number(mk.slice(5)) - 1]}${ln.count ? `<i class="lbadge">+ займ ${rub(ln.total)}</i>` : ''}</span>
+    <span class="mp"><small>Оплачено</small> <b>${rub(st.paidSum)}</b></span>
+    <span class="mo"><small>К оплате</small> <b>${rub(st.leftSum)}</b></span>
+    <span class="mt"><small>Затраты</small> <b>${rub(st.total)}</b></span></button>`;
+}
 function renderReport() {
-  const st = stats(monthPayments(ui.month));
-  const ln = loanStats(monthPayments(ui.month));
+  const info = reportInfo();
+  const st = stats(info.list), ln = loanStats(info.list);
   const keys = EXP_KEYS;
   const pctOf = (v) => st.total ? Math.round(v / st.total * 100) : 0;
-  const [, mm] = ui.month.split('-').map(Number);
-  return `${mhead('Отчёт')}${dtop('Отчёт')}
+  const seg = [['month', 'Месяц'], ['quarter', 'Квартал'], ['year', 'Год']].map(([k, l]) => `<button data-action="rmode" data-p="${k}" class="${ui.reportPeriod === k ? 'on' : ''}">${l}</button>`).join('');
+  const bar = `<div class="repbar" id="repBar"><div class="seg repseg" id="repSeg">${seg}</div>
+    <div class="monthbar"><button data-action="rnav" data-d="-1" aria-label="Назад">‹</button><span class="mlabel"><b id="monthLabel">${info.label}</b>${info.sub ? `<small id="repSub">${info.sub}</small>` : ''}</span><button data-action="rnav" data-d="1" aria-label="Вперёд">›</button></div></div>`;
+  const tot = stats(info.list), totLn = loanStats(info.list);
+  const months = info.kind === 'month' ? '' : `<div class="sec"><h2>По месяцам</h2><span>нажмите на месяц, чтобы открыть</span></div>
+    <div class="panel mb" id="repMonths"><div class="mhd"><span>Месяц</span><span>Оплачено</span><span>К оплате</span><span>Затраты</span></div>
+      <div class="mrows">${info.mks.map((mk) => repMonthRow(mk, info.byMonth[mk])).join('')}
+      <div class="mrow tot" id="repMonthsTotal"><span class="mn">Итого</span><span class="mp"><small>Оплачено</small> <b>${rub(tot.paidSum)}</b></span><span class="mo"><small>К оплате</small> <b>${rub(tot.leftSum)}</b></span><span class="mt"><small>Затраты</small> <b>${rub(tot.total)}</b></span></div></div>
+    </div>`;
+  return `${mhead('Отчёт', false)}${dtop('Отчёт', false)}${bar}
   <div class="split"><div>
-    <div class="sec"><h2>Отчёт за ${MONTHS[mm - 1].toLowerCase()}</h2></div>
+    <div class="sec"><h2>Отчёт за ${info.title}</h2><span>без займа</span></div>
     <div class="panel mb" id="reportPanel">
-      <div class="rep-row" style="border:0;padding:0 0 2px;font-size:14px"><span>Оплата месяца</span><b id="repPct">Оплачено ${st.pct}%</b></div>
+      <div class="rep-row" style="border:0;padding:0 0 2px;font-size:14px"><span>Оплата периода</span><b id="repPct">Оплачено ${st.pct}%</b></div>
       <div class="progress"><i style="width:${st.pct}%"></i></div>
-      <div class="rep-row"><span>Оплачено<small>${paidWord(st.paidCount)}</small></span><b style="color:var(--green-t)" id="repPaid">${rub(st.paidSum)}</b></div>
-      <div class="rep-row"><span>Осталось оплатить<small>${payWord(st.leftCount)}</small></span><b style="color:var(--orange-t)" id="repLeft">${rub(st.leftSum)}</b></div>
-      <div class="rep-row"><span>Затраты за месяц<small>всего ${payWord(st.count)}</small></span><b id="repTotal">${rub(st.total)}</b></div>
+      <div class="rep-row"><span>Оплачено<small id="repPaidN">${paidWord(st.paidCount)}</small></span><b style="color:var(--green-t)" id="repPaid">${rub(st.paidSum)}</b></div>
+      <div class="rep-row"><span>К оплате (план)<small id="repLeftN">${payWord(st.leftCount)}</small></span><b style="color:var(--orange-t)" id="repLeft">${rub(st.leftSum)}</b></div>
+      <div class="rep-row"><span>Затраты за период<small id="repTotalN">всего ${payWord(st.count)}</small></span><b id="repTotal">${rub(st.total)}</b></div>
     </div>
+    <div class="sec"><h2>Возврат займа</h2><span>не учитывается в затратах</span></div>
+    <div class="panel mb loanpanel" id="repLoan">
+      <div class="rep-row"><span>Возврат займа<small id="repLoanN">${ln.count ? payWord(ln.count) : 'за период займов нет'}</small></span><b id="repLoanTotal" style="color:var(--loan-t)">${rub(ln.total)}</b></div>
+      <div class="rep-row"><span>Возвращено<small id="repLoanPaidN">${paidWord(ln.paidCount)}</small></span><b id="repLoanPaid" style="color:var(--green-t)">${rub(ln.paidSum)}</b></div>
+      <div class="rep-row"><span>Осталось вернуть<small id="repLoanLeftN">${payWord(ln.leftCount)}</small></span><b id="repLoanLeft" style="color:var(--orange-t)">${rub(ln.leftSum)}</b></div>
+      <div class="loansub dim">Эта сумма не входит в затраты и в разбивку по разделам</div>
+    </div>
+    ${months}
+  </div><div>
     <div class="sec"><h2>По разделам</h2><span>без займа</span></div>
     <div class="panel mb" id="repSections">
       <div class="donutwrap">${donutSvg(st, 120, 16)}
@@ -360,17 +411,10 @@ function renderReport() {
       <div class="stack">${keys.map((k) => st.bySec[k].sum ? `<i style="width:${pctOf(st.bySec[k].sum)}%;background:${SEC_COLORS[k]}"></i>` : '').join('')}</div>
       <div class="secgrid">${keys.map((k) => `<div><span class="sq" style="background:${SEC_COLORS[k]}"></span>${SECTIONS[k]}<b>${rub(st.bySec[k].sum)}</b><small>${payWord(st.bySec[k].count)} · ${pctOf(st.bySec[k].sum)}%</small></div>`).join('')}</div>
     </div>
-    <div class="sec"><h2>Возврат займа</h2><span>отдельно от затрат</span></div>
-    <div class="panel mb loanpanel" id="repLoan">
-      <div class="rep-row"><span>Возврат займа<small>${ln.count ? payWord(ln.count) : 'не входит в затраты'}</small></span><b id="repLoanTotal" style="color:var(--loan-t)">${rub(ln.total)}</b></div>
-      <div class="loansub" id="repLoanSub">${ln.count ? `возвращено ${rub(ln.paidSum)} · осталось ${rub(ln.leftSum)}` : '0 ₽ · не учитывается в расходах'}</div>
-      ${ln.count ? '<div class="loansub dim">Эта сумма не входит в затраты за месяц</div>' : ''}
-    </div>
-  </div><div>
     <div class="sec"><h2>Экспорт и копии</h2></div>
     <div class="panel mb">
       <div class="btnrow"><button class="btn primary" data-action="exportCsv" id="exportCsvBtn">Скачать Excel (CSV)</button></div>
-      <p class="hint" style="margin:8px 2px 14px">Платежи за ${monthTitle(ui.month).toLowerCase()}. Файл открывается в Excel и Numbers.</p>
+      <p class="hint" id="exportHint" style="margin:8px 2px 14px">Платежи за ${info.title} (${payWord(info.list.length)}, с займом). Файл ${info.file} открывается в Excel и Numbers.</p>
       <div class="btnrow"><button class="btn" data-action="exportJson" id="exportJsonBtn">Резервная копия (JSON)</button><button class="btn ghost" data-action="importJson" id="importJsonBtn">Восстановить из JSON</button></div>
       <p class="hint" style="margin:8px 2px 0">Копия содержит все платежи за все месяцы.</p>
     </div>
@@ -703,8 +747,9 @@ function csvOf(list) {
   return '\uFEFF' + [head, ...rows].map((r) => r.map(q).join(';')).join('\r\n');
 }
 function exportCsv(all = false) {
-  const list = all ? live() : monthPayments(ui.month);
-  download(all ? 'moi-finansy-vse.csv' : `moi-finansy-${ui.month}.csv`, csvOf(list.slice()), 'text/csv;charset=utf-8');
+  if (all) { download('moi-finansy-vse.csv', csvOf(live().slice()), 'text/csv;charset=utf-8'); toast('Файл CSV сохранён'); return; }
+  const info = reportInfo();
+  download(info.file, csvOf(info.list.slice()), 'text/csv;charset=utf-8');
   toast('Файл CSV сохранён');
 }
 function backupObj() { return { app: 'moi-finansy', version: APP_VERSION, exportedAt: new Date().toISOString(), payments: db.payments }; }
@@ -982,6 +1027,9 @@ document.addEventListener('click', async (e) => {
   switch (a) {
     case 'view': if (ui.view === 'settings') readSettingsInputs(); ui.view = el.dataset.view; render(); $('#main').scrollTop = 0; window.scrollTo(0, 0); break;
     case 'month': ui.month = shiftMonth(ui.month, +el.dataset.d); ui.selDate = ui.month === curMonth() ? todayStr() : `${ui.month}-01`; render(); break;
+    case 'rmode': ui.reportPeriod = el.dataset.p; render(); break;
+    case 'rnav': ui.month = shiftMonth(ui.month, (+el.dataset.d) * REP_STEP[ui.reportPeriod]); ui.selDate = ui.month === curMonth() ? todayStr() : `${ui.month}-01`; render(); break;
+    case 'rdrill': ui.month = el.dataset.mk; ui.reportPeriod = 'month'; ui.selDate = ui.month === curMonth() ? todayStr() : `${ui.month}-01`; render(); $('#main').scrollTop = 0; window.scrollTo(0, 0); break;
     case 'filter': ui.filter = el.dataset.f; render(); break;
     case 'importantFilter': ui.important = !ui.important; render(); break;
     case 'clearSearch': ui.search = ''; render(); break;

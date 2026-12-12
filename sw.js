@@ -1,5 +1,5 @@
-/* Мои финансы: Service Worker v1.0.7 */
-const VERSION = '1.0.9';
+/* Мои финансы: Service Worker v1.1.0 */
+const VERSION = '1.1.0';
 const CACHE = 'mf-shell-' + VERSION;
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
