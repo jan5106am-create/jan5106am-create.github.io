@@ -403,3 +403,8 @@ button.mrow:active{background:var(--blue-bg)}
 .bk-msg{margin-top:4px}
 .upd-row{display:flex;justify-content:center;margin:0 0 22px}
 @media (max-width:600px){.bk-row{flex-wrap:wrap;gap:6px}.bk-a{width:100%}.bk-a .btn{flex:1}}
+
+/* v1.2.1: просроченный неоплаченный платёж, вариант 2 (бледно-красный фон + красная полоска слева) */
+.row.overdue,.trow.overdue{background:#FFF1F2;box-shadow:inset 3.5px 0 0 #E5484D}
+.row.overdue:active,.trow.overdue:active,.trow.overdue:hover{background:#FFE4E6}
+.row.overdue .chk:not(.done),.trow.overdue .chk:not(.done){border-color:#E58A8E}
