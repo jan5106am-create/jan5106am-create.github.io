@@ -408,3 +408,11 @@ button.mrow:active{background:var(--blue-bg)}
 .row.overdue,.trow.overdue{background:#FFF1F2;box-shadow:inset 3.5px 0 0 #E5484D}
 .row.overdue:active,.trow.overdue:active,.trow.overdue:hover{background:#FFE4E6}
 .row.overdue .chk:not(.done),.trow.overdue .chk:not(.done){border-color:#E58A8E}
+
+/* v1.2.2: неоплаченный платёж на сегодня (бледно-зелёный фон + зелёная полоска слева) */
+.row.due-today,.trow.due-today{background:#F0FDF4;box-shadow:inset 3.5px 0 0 #16A34A}
+.row.due-today:active,.trow.due-today:active,.trow.due-today:hover{background:#DCFCE7}
+.row.due-today .chk:not(.done),.trow.due-today .chk:not(.done){border-color:#86EFAC}
+.r-date.today,.trow .dt.today{color:#15803D;font-weight:600}
+/* в таблице на компьютере колонка «Дата» шире, чтобы «сегодня · 13 дек» помещалось */
+.thead,.trow{grid-template-columns:40px minmax(130px,1.25fr) 170px minmax(80px,1fr) 124px 104px}

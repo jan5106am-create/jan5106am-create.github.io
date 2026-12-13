@@ -1,6 +1,6 @@
 /* Мои финансы v1.2.1 · личный учёт платежей (оффлайн, PWA) */
 'use strict';
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 const PRE_SYNC_KEY = 'mf_pre_sync_backup_v1';
 const K = { db: 'mf.db.v1', settings: 'mf.settings.v1', queue: 'mf.queue.v1', notified: 'mf.notified.v1', token: 'mf.gtoken.v1' };
 const SECTIONS = { personal: 'Личное', work: 'Работа', other: 'Иное', loan: 'Займ' };
@@ -184,28 +184,32 @@ function tagsHtml(p, { withImp = false } = {}) {
   return h;
 }
 function isOver(p) { return !p.paid && p.date < todayStr(); }
+// v1.2.2: неоплаченный платёж на сегодня
+function isToday(p) { return !p.paid && p.date === todayStr(); }
 function rowMobile(p) {
   const over = isOver(p);
-  const dateTxt = over ? 'просрочен · ' + dShort(p.date) : dShort(p.date);
+  const today = isToday(p);
+  const dateTxt = over ? 'просрочен · ' + dShort(p.date) : today ? 'сегодня · ' + dShort(p.date) : dShort(p.date);
   const paidTxt = p.paid && p.paidAt ? 'оплачено ' + dShort(dsOf(p.paidAt)) : 'оплачено';
-  return `<div class="row${p.paid ? ' paid' : ''}${over ? ' overdue' : ''}" data-action="edit" data-id="${esc(p.id)}">
+  return `<div class="row${p.paid ? ' paid' : ''}${over ? ' overdue' : ''}${today ? ' due-today' : ''}" data-action="edit" data-id="${esc(p.id)}">
     <button class="chk${p.paid ? ' done' : ''}" data-action="toggle" data-id="${esc(p.id)}" aria-label="${p.paid ? 'Вернуть в платежи' : 'Отметить оплату'}"></button>
     <div class="r-main">
       <div class="r-top"><span class="who">${esc(p.to)}</span>${p.important ? '<span class="tag imp">Важное</span>' : ''}${p.remind && !p.paid ? `<span class="bell" title="Напоминание">${IC.bell}</span>` : ''}</div>
       <div class="r-tags">${tagsHtml(p)}</div>
       ${p.comment ? `<div class="r-cm">${esc(p.comment)}</div>` : ''}
     </div>
-    <div class="r-right"><div class="amt">${rub(p.amount)}</div><div class="r-date${over ? ' over' : ''}">${p.paid && ui.view === 'paid' ? paidTxt : dateTxt}</div></div>
+    <div class="r-right"><div class="amt">${rub(p.amount)}</div><div class="r-date${over ? ' over' : today ? ' today' : ''}">${p.paid && ui.view === 'paid' ? paidTxt : dateTxt}</div></div>
   </div>`;
 }
 function rowDesktop(p) {
   const over = isOver(p);
-  return `<div class="trow${p.paid ? ' paid' : ''}${over ? ' overdue' : ''}" data-action="edit" data-id="${esc(p.id)}">
+  const today = isToday(p);
+  return `<div class="trow${p.paid ? ' paid' : ''}${over ? ' overdue' : ''}${today ? ' due-today' : ''}" data-action="edit" data-id="${esc(p.id)}">
     <div><button class="chk${p.paid ? ' done' : ''}" data-action="toggle" data-id="${esc(p.id)}" aria-label="${p.paid ? 'Вернуть в платежи' : 'Отметить оплату'}"></button></div>
     <div class="r-top"><span class="who" title="${esc(p.to)}">${esc(p.to)}</span>${p.important ? '<span class="tag imp">Важное</span>' : ''}${p.remind && !p.paid ? `<span class="bell" title="Напоминание">${IC.bell}</span>` : ''}</div>
     <div class="tags">${tagsHtml(Object.assign({}, p, { example: false }))}</div>
     <div class="cm" title="${esc(p.comment)}">${p.example ? '<span class="tag ex">Пример</span>' : ''}${esc(p.comment) || (p.example ? '' : '<span style="color:#C7C7CC">Нет</span>')}</div>
-    <div class="dt${over ? ' over' : ''}" title="${over ? 'Просрочен' : (p.paid ? 'Дата оплаты: ' + dFull(p.date) : '')}">${dShort(p.date)}</div>
+    <div class="dt${over ? ' over' : today ? ' today' : ''}" title="${over ? 'Просрочен' : today ? 'Сегодня' : (p.paid ? 'Дата оплаты: ' + dFull(p.date) : '')}">${today ? 'сегодня · ' : ''}${dShort(p.date)}</div>
     <div class="amt r">${rub(p.amount)}</div>
   </div>`;
 }
@@ -323,7 +327,7 @@ function dayListHtml(compact = false) {
   const its = applyFilters(live().filter((p) => p.date === ui.selDate), false).sort((a, b) => a.paid - b.paid || sortUpcoming(a, b));
   const costs = costList(its), sum = costs.reduce((s, p) => s + p.amount, 0), loanSum = its.filter((p) => p.section === 'loan' && ui.filter !== 'loan').reduce((s, p) => s + p.amount, 0);
   const head = `${dLong(ui.selDate)} · ${its.length ? payWord(its.length) + ' на ' + rub(sum) + (loanSum ? ' + займ ' + rub(loanSum) : '') : 'платежей нет'}`;
-  const rows = its.map((p) => `<div class="row${p.paid ? ' paid' : ''}${isOver(p) ? ' overdue' : ''}" data-action="edit" data-id="${esc(p.id)}">
+  const rows = its.map((p) => `<div class="row${p.paid ? ' paid' : ''}${isOver(p) ? ' overdue' : ''}${isToday(p) ? ' due-today' : ''}" data-action="edit" data-id="${esc(p.id)}">
       <button class="chk${p.paid ? ' done' : ''}" data-action="toggle" data-id="${esc(p.id)}" aria-label="Отметить"></button>
       <div class="r-main"><div class="r-top"><span class="who">${esc(p.to)}</span>${p.important ? '<span class="tag imp">Важное</span>' : ''}${p.remind && !p.paid ? `<span class="bell">${IC.bell}</span>` : ''}</div>
       <div class="r-cm">${SECTIONS[p.section]}${p.monthly ? ' · Ежемесячно' : ''}${p.paid ? ' · Оплачено' : ''}${p.comment && !compact ? ' · ' + esc(p.comment) : ''}</div></div>
