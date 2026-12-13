@@ -414,5 +414,7 @@ button.mrow:active{background:var(--blue-bg)}
 .row.due-today:active,.trow.due-today:active,.trow.due-today:hover{background:#DCFCE7}
 .row.due-today .chk:not(.done),.trow.due-today .chk:not(.done){border-color:#86EFAC}
 .r-date.today,.trow .dt.today{color:#15803D;font-weight:600}
-/* в таблице на компьютере колонка «Дата» шире, чтобы «сегодня · 13 дек» помещалось */
-.thead,.trow{grid-template-columns:40px minmax(130px,1.25fr) 170px minmax(80px,1fr) 124px 104px}
+/* на компьютере колонка «Дата» остаётся 66 px (иначе съезжают заголовки и обрезаются названия),
+   поэтому «сегодня ·» стоит отдельной строкой над датой */
+.trow .dt.today{padding-left:4px;padding-right:4px}
+.trow .dt .tl{display:block;font-size:11.5px;line-height:1.2}

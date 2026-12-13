@@ -209,7 +209,7 @@ function rowDesktop(p) {
     <div class="r-top"><span class="who" title="${esc(p.to)}">${esc(p.to)}</span>${p.important ? '<span class="tag imp">Важное</span>' : ''}${p.remind && !p.paid ? `<span class="bell" title="Напоминание">${IC.bell}</span>` : ''}</div>
     <div class="tags">${tagsHtml(Object.assign({}, p, { example: false }))}</div>
     <div class="cm" title="${esc(p.comment)}">${p.example ? '<span class="tag ex">Пример</span>' : ''}${esc(p.comment) || (p.example ? '' : '<span style="color:#C7C7CC">Нет</span>')}</div>
-    <div class="dt${over ? ' over' : today ? ' today' : ''}" title="${over ? 'Просрочен' : today ? 'Сегодня' : (p.paid ? 'Дата оплаты: ' + dFull(p.date) : '')}">${today ? 'сегодня · ' : ''}${dShort(p.date)}</div>
+    <div class="dt${over ? ' over' : today ? ' today' : ''}" title="${over ? 'Просрочен' : today ? 'Сегодня' : (p.paid ? 'Дата оплаты: ' + dFull(p.date) : '')}">${today ? '<span class="tl">сегодня ·</span> ' : ''}${dShort(p.date)}</div>
     <div class="amt r">${rub(p.amount)}</div>
   </div>`;
 }
