@@ -1,6 +1,6 @@
 /* Мои финансы v1.2.1 · личный учёт платежей (оффлайн, PWA) */
 'use strict';
-const APP_VERSION = '1.2.3';
+const APP_VERSION = '1.2.4';
 const PRE_SYNC_KEY = 'mf_pre_sync_backup_v1';
 const K = { db: 'mf.db.v1', settings: 'mf.settings.v1', queue: 'mf.queue.v1', notified: 'mf.notified.v1', token: 'mf.gtoken.v1' };
 const SECTIONS = { personal: 'Личное', work: 'Работа', other: 'Иное', loan: 'Займ' };
@@ -277,13 +277,13 @@ function renderPayments() {
 }
 
 /* ---------- экран «Оплаты» ---------- */
-// v1.2.3: подпункты по разделам в карточке «Оплачено за месяц». Набор тот же, что у суммы карточки (scoped, без займов, кроме фильтра «Займ»)
+// v1.2.4: разбивка оплат по разделам в правой верхней карточке вкладки «Оплаты» (вместо «Осталось»). Набор тот же, что у суммы карточки (scoped, без займов, кроме фильтра «Займ»)
 function paidKpiSplitHtml(scoped) {
   const base = (ui.filter === 'loan' ? scoped : scoped.filter((p) => p.section !== 'loan')).filter((p) => p.paid);
   const sumOf = (k) => base.filter((p) => p.section === k).reduce((s, p) => s + (+p.amount || 0), 0);
   const rows = ['personal', 'work'].map((k) => ({ k, sum: sumOf(k) }));
   ['other', 'loan'].forEach((k) => { const s = sumOf(k); if (s > 0) rows.push({ k, sum: s }); });
-  return `<div class="ksplit" id="paidKpiSplit">${rows.map((x) => `<div class="ks" data-sec="${x.k}"><span class="ks-l"><i style="background:${SEC_COLORS[x.k]}"></i>${SECTIONS[x.k]}</span><b class="ks-v">${rub(x.sum)}</b></div>`).join('')}</div>`;
+  return `<div class="kpi secs" id="paidKpiSplit">${rows.map((x) => `<div class="ks" data-sec="${x.k}"><span class="ks-l"><i style="background:${SEC_COLORS[x.k]}"></i>${SECTIONS[x.k]}</span><b class="ks-v">${rub(x.sum)}</b></div>`).join('')}</div>`;
 }
 function renderPaid() {
   const all = monthPayments(ui.month);
@@ -296,8 +296,8 @@ function renderPaid() {
   const bySec = Object.keys(SECTIONS).map((k) => ({ k, sum: costList(list).filter((p) => p.section === k).reduce((s, p) => s + p.amount, 0) })).filter((x) => x.sum > 0);
   return `${mhead('Оплаты')}${dtop('Оплаты')}
     <div class="kpis kpis2">
-      <div class="kpi g"><div class="l">Оплачено за месяц</div><div class="v" id="paidKpiSum">${rub(st.paidSum)}</div><div class="s">${paidWord(st.paidCount)}</div>${paidKpiSplitHtml(scoped)}</div>
-      <div class="kpi o"><div class="l">${isDesktop() ? 'Осталось оплатить' : 'Осталось'}</div><div class="v" id="paidKpiLeft">${rub(st.leftSum)}</div><div class="s">${payWord(st.leftCount)}</div></div>
+      <div class="kpi g"><div class="l">Оплачено за месяц</div><div class="v" id="paidKpiSum">${rub(st.paidSum)}</div><div class="s">${paidWord(st.paidCount)}</div></div>
+      ${paidKpiSplitHtml(scoped)}
     </div>
     <div class="btnrow mb"><button class="btn primary" data-action="newPaid" id="addPaidBtn">${IC.plus} Добавить оплату</button></div>
     <div class="toolbar">
