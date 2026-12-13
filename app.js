@@ -1,6 +1,6 @@
 /* Мои финансы v1.2.1 · личный учёт платежей (оффлайн, PWA) */
 'use strict';
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.3';
 const PRE_SYNC_KEY = 'mf_pre_sync_backup_v1';
 const K = { db: 'mf.db.v1', settings: 'mf.settings.v1', queue: 'mf.queue.v1', notified: 'mf.notified.v1', token: 'mf.gtoken.v1' };
 const SECTIONS = { personal: 'Личное', work: 'Работа', other: 'Иное', loan: 'Займ' };
@@ -159,7 +159,8 @@ function stats(all, withLoan = false) {
   return { total, paidSum, leftSum, paidCount: paid.length, leftCount: left.length, pct: total ? Math.round(paidSum / total * 100) : 0, bySec, count: list.length };
 }
 const sortUpcoming = (a, b) => a.date.localeCompare(b.date) || (b.important - a.important) || a.to.localeCompare(b.to);
-const sortPaid = (a, b) => (b.paidAt || 0) - (a.paidAt || 0) || b.date.localeCompare(a.date);
+// v1.2.3: оплаты сортируются по указанной дате оплаты (p.date), а не по моменту внесения (paidAt)
+const sortPaid = (a, b) => b.date.localeCompare(a.date) || (b.paidAt || 0) - (a.paidAt || 0) || a.to.localeCompare(b.to);
 
 /* ---------- иконки ---------- */
 const IC = {
@@ -190,7 +191,8 @@ function rowMobile(p) {
   const over = isOver(p);
   const today = isToday(p);
   const dateTxt = over ? 'просрочен · ' + dShort(p.date) : today ? 'сегодня · ' + dShort(p.date) : dShort(p.date);
-  const paidTxt = p.paid && p.paidAt ? 'оплачено ' + dShort(dsOf(p.paidAt)) : 'оплачено';
+  // v1.2.3: показываем указанную дату оплаты; фактическое время внесения видно в карточке оплаты
+  const paidTxt = p.paid ? 'оплачено ' + dShort(p.date) : 'оплачено';
   return `<div class="row${p.paid ? ' paid' : ''}${over ? ' overdue' : ''}${today ? ' due-today' : ''}" data-action="edit" data-id="${esc(p.id)}">
     <button class="chk${p.paid ? ' done' : ''}" data-action="toggle" data-id="${esc(p.id)}" aria-label="${p.paid ? 'Вернуть в платежи' : 'Отметить оплату'}"></button>
     <div class="r-main">
@@ -275,6 +277,14 @@ function renderPayments() {
 }
 
 /* ---------- экран «Оплаты» ---------- */
+// v1.2.3: подпункты по разделам в карточке «Оплачено за месяц». Набор тот же, что у суммы карточки (scoped, без займов, кроме фильтра «Займ»)
+function paidKpiSplitHtml(scoped) {
+  const base = (ui.filter === 'loan' ? scoped : scoped.filter((p) => p.section !== 'loan')).filter((p) => p.paid);
+  const sumOf = (k) => base.filter((p) => p.section === k).reduce((s, p) => s + (+p.amount || 0), 0);
+  const rows = ['personal', 'work'].map((k) => ({ k, sum: sumOf(k) }));
+  ['other', 'loan'].forEach((k) => { const s = sumOf(k); if (s > 0) rows.push({ k, sum: s }); });
+  return `<div class="ksplit" id="paidKpiSplit">${rows.map((x) => `<div class="ks" data-sec="${x.k}"><span class="ks-l"><i style="background:${SEC_COLORS[x.k]}"></i>${SECTIONS[x.k]}</span><b class="ks-v">${rub(x.sum)}</b></div>`).join('')}</div>`;
+}
 function renderPaid() {
   const all = monthPayments(ui.month);
   const list = applyFilters(all, true).filter((p) => p.paid).sort(sortPaid);
@@ -286,7 +296,7 @@ function renderPaid() {
   const bySec = Object.keys(SECTIONS).map((k) => ({ k, sum: costList(list).filter((p) => p.section === k).reduce((s, p) => s + p.amount, 0) })).filter((x) => x.sum > 0);
   return `${mhead('Оплаты')}${dtop('Оплаты')}
     <div class="kpis kpis2">
-      <div class="kpi g"><div class="l">Оплачено за месяц</div><div class="v" id="paidKpiSum">${rub(st.paidSum)}</div><div class="s">${paidWord(st.paidCount)}</div></div>
+      <div class="kpi g"><div class="l">Оплачено за месяц</div><div class="v" id="paidKpiSum">${rub(st.paidSum)}</div><div class="s">${paidWord(st.paidCount)}</div>${paidKpiSplitHtml(scoped)}</div>
       <div class="kpi o"><div class="l">${isDesktop() ? 'Осталось оплатить' : 'Осталось'}</div><div class="v" id="paidKpiLeft">${rub(st.leftSum)}</div><div class="s">${payWord(st.leftCount)}</div></div>
     </div>
     <div class="btnrow mb"><button class="btn primary" data-action="newPaid" id="addPaidBtn">${IC.plus} Добавить оплату</button></div>
@@ -636,7 +646,7 @@ function openForm(id = null, presetDate = null, opts = {}) {
         <div class="fi"><div class="swrow"><div class="tx"><b>Ежемесячный платёж</b><small id="fMonHint">Повторять ${parseDs(f.date).d} числа каждого месяца</small></div><label class="tgl"><input type="checkbox" id="fMon" ${f.monthly ? 'checked' : ''}><span></span></label></div></div>
         <div class="fi"><label class="l" for="fCm">Комментарий</label><textarea id="fCm" rows="2" placeholder="Необязательно">${esc(f.comment)}</textarea></div>
       </div>
-      ${ex && ex.paid ? `<p class="hint" style="margin:-4px 4px 12px">Оплачено ${fmtDT(ex.paidAt || ex.updatedAt)}</p>` : ''}
+      ${ex && ex.paid ? `<p class="hint" style="margin:-4px 4px 12px">Внесено и отмечено оплаченным ${fmtDT(ex.paidAt || ex.updatedAt)}</p>` : ''}
       <div class="form-actions"><button class="btn primary" id="fSave">${ex ? 'Сохранить' : (asPaid ? 'Сохранить оплату' : 'Добавить платёж')}</button>${ex ? `<button class="btn danger" id="fDel">Удалить платёж</button>` : ''}</div>
     </div></div></div>`;
   document.body.style.overflow = 'hidden';
