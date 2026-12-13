@@ -1,5 +1,5 @@
-/* Мои финансы: Service Worker v1.1.1 */
-const VERSION = '1.1.1';
+/* Мои финансы: Service Worker v1.2.0 */
+const VERSION = '1.2.0';
 const CACHE = 'mf-shell-' + VERSION;
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
@@ -7,7 +7,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -47,6 +47,7 @@ self.addEventListener('fetch', (e) => {
 });
 
 self.addEventListener('message', (e) => {
+  if (e.data && e.data.type === 'skipWaiting') { self.skipWaiting(); return; }
   if (e.data && e.data.type === 'version') e.source && e.source.postMessage({ type: 'version', version: VERSION });
 });
 

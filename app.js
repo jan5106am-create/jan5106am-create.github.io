@@ -1,6 +1,7 @@
-/* Мои финансы v1.1.1 · личный учёт платежей (оффлайн, PWA) */
+/* Мои финансы v1.2.0 · личный учёт платежей (оффлайн, PWA) */
 'use strict';
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
+const PRE_SYNC_KEY = 'mf_pre_sync_backup_v1';
 const K = { db: 'mf.db.v1', settings: 'mf.settings.v1', queue: 'mf.queue.v1', notified: 'mf.notified.v1', token: 'mf.gtoken.v1' };
 const SECTIONS = { personal: 'Личное', work: 'Работа', other: 'Иное', loan: 'Займ' };
 const EXP_KEYS = ['personal', 'work', 'other']; // разделы, входящие в затраты (займ сюда не входит)
@@ -47,7 +48,8 @@ const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const DEFAULT_SETTINGS = {
   deviceId: uid(), driveClientId: '', driveMode: 'appdata', driveConnected: false, driveFileId: '', driveFolderId: '', lastSync: 0, lastSyncError: '',
   pushUrl: 'https://moi-finansy-push.jan5106am-h8v3bk.workers.dev', vapidKey: 'BCKzfRB3RM-fHU-VAEcgx_ixShjR9Df9AgiAOdwRm79nuaRiIEM0huEruUqgfe6gesEV9tya92gos-kEF11-KAw', pushToken: '', pushEnabled: false, pushLastUpload: 0,
-  pinEnabled: false, pinHash: '', pinSalt: ''
+  pinEnabled: false, pinHash: '', pinSalt: '',
+  cloudSyncEnabled: false, cloudLastSync: 0, cloudLastError: ''
 };
 let db = load(K.db, null) || { schema: 1, payments: [], updatedAt: 0 };
 let settings = Object.assign({}, DEFAULT_SETTINGS, load(K.settings, {}));
@@ -59,7 +61,8 @@ save(K.settings, settings);
 
 const ui = {
   view: 'payments', month: curMonth(), reportPeriod: 'month', filter: 'all', important: false, search: '',
-  selDate: todayStr(), syncing: false, online: navigator.onLine
+  selDate: todayStr(), syncing: false, online: navigator.onLine,
+  cloudSyncing: false, cloudBackups: null, cloudBackupsLoading: false, cloudBackupsError: ''
 };
 
 const live = () => db.payments.filter((p) => !p.deleted);
@@ -76,6 +79,7 @@ function persist(changedIds = []) {
     scheduleAutoSync();
     schedulePushUpload();
   }
+  scheduleCloudSync();
   updateBadge();
 }
 function saveSettings() { save(K.settings, settings); }
@@ -433,8 +437,14 @@ function renderReport() {
 }
 
 /* ---------- настройки ---------- */
-function syncState() {
+function syncState(driveOnly = false) {
   const pend = queue.length;
+  if (cloudReady() && !driveOnly) {
+    if (!ui.online) return { dot: 'orange', short: 'Оффлайн · Локально', title: 'Оффлайн · Локально', sub: pend ? `${pend} ${plural(pend, 'изменение', 'изменения', 'изменений')} отправятся, когда появится сеть` : 'Данные сохранены локально' };
+    if (ui.cloudSyncing) return { dot: 'blue', short: 'Синхронизация…', title: 'Синхронизация…', sub: 'Облако' };
+    if (settings.cloudLastError) return { dot: 'red', short: 'Ошибка синхронизации', title: 'Ошибка синхронизации', sub: settings.cloudLastError };
+    return { dot: '', short: 'Облако · синхронизировано', title: 'Облако · синхронизировано', sub: settings.cloudLastSync ? fmtDT(settings.cloudLastSync) : 'iPhone и ПК' };
+  }
   if (!ui.online) return { dot: 'orange', short: 'Оффлайн · ждёт сеть', title: 'Оффлайн · ждёт сеть', sub: pend ? `${pend} ${plural(pend, 'изменение', 'изменения', 'изменений')} в очереди` : 'Данные сохранены локально' };
   if (settings.driveConnected) {
     if (ui.syncing) return { dot: 'blue', short: 'Синхронизация…', title: 'Синхронизация…', sub: 'Google Диск' };
@@ -445,11 +455,23 @@ function syncState() {
   return { dot: '', short: 'Оффлайн готов · Локально', title: 'Оффлайн готов · Локально', sub: 'Google Диск не подключён' };
 }
 function renderSettings() {
-  const s = syncState();
+  const s = syncState(true);
   const notif = 'Notification' in window ? Notification.permission : 'unsupported';
   const notifTxt = { granted: 'разрешены', denied: 'запрещены в настройках браузера', default: 'не запрошены', unsupported: 'не поддерживаются в этом браузере' }[notif];
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const cs = cloudStatus();
   return `${mhead('Настройки', false)}${dtop('Настройки', false)}<div class="settings-wrap">
+  <div class="sec"><h2>Синхронизация iPhone и ПК (Облако)</h2></div>
+  <div class="set-group" id="cloudGroup">
+    <div class="set-item"><div class="set-line"><div class="t" id="cloudStatus"><span class="dot ${cs.dot}" style="margin-right:6px"></span>${esc(cs.title)}<small>${esc(cs.sub)}</small></div></div></div>
+    <div class="set-item"><label class="f" for="cloudToken">Ключ доступа к облаку</label><input type="password" id="cloudToken" placeholder="ключ вашего личного сервера" value="${esc(settings.pushToken)}" autocomplete="off">
+      <p class="h">Ваш приватный сервер Cloudflare. Каждое изменение само сохраняется на сервере и появляется на iPhone и компьютере. Тот же ключ используется для push-уведомлений.</p>
+      <div class="btnrow">${settings.cloudSyncEnabled ? `<button class="btn primary" data-action="cloudSync" id="cloudSyncBtn">Синхронизировать сейчас</button><button class="btn" data-action="cloudBackupNow" id="cloudBackupNowBtn">Создать копию сейчас</button><button class="btn ghost" data-action="cloudOff" id="cloudOffBtn">Отключить</button>` : `<button class="btn primary" data-action="cloudOn" id="cloudOnBtn">Включить синхронизацию</button>`}</div></div>
+    ${cloudReady() ? `<div class="set-item" id="cloudBackupsBox"><div class="set-line"><div class="t">Автоматические копии на сервере<small>Сервер сам сохраняет копию каждые 4 часа (хранятся последние 30).</small></div></div>
+      <div class="btnrow"><button class="btn ghost" data-action="cloudBackupsRefresh" id="cloudBackupsRefreshBtn">Обновить список</button></div>
+      <div class="bk-list" id="cloudBackupList">${backupsListHtml()}</div></div>` : ''}
+  </div>
+
   <div class="sec"><h2>Google Диск</h2></div>
   <div class="set-group" id="driveGroup">
     <div class="set-item"><div class="set-line"><div class="t"><span class="dot ${s.dot}" style="margin-right:6px"></span>${esc(s.title)}<small>${esc(s.sub)}</small></div></div></div>
@@ -484,7 +506,8 @@ function renderSettings() {
       <div class="btnrow"><button class="btn ghost" data-action="exportCsvAll">Все платежи (CSV)</button>${live().some((p) => p.example) ? '<button class="btn ghost" data-action="clearExample">Очистить примеры</button>' : '<button class="btn ghost" data-action="loadExample">Загрузить пример данных</button>'}</div>
       <div class="btnrow"><button class="btn danger" data-action="wipe">Удалить все данные на этом устройстве</button></div></div>
   </div>
-  <p class="hint" style="text-align:center;margin:6px 0 20px">Мои финансы · версия ${APP_VERSION} · работает оффлайн</p>
+  <p class="hint" style="text-align:center;margin:6px 0 8px">Мои финансы · версия ${APP_VERSION} · работает оффлайн</p>
+  <div class="upd-row"><button class="btn ghost sm" data-action="checkUpdate" id="checkUpdateBtn">Проверить обновления</button></div>
   </div>`;
 }
 
@@ -527,6 +550,7 @@ function render() {
   const caret = focusSearch ? document.activeElement.selectionStart : 0;
   main.innerHTML = ({ payments: renderPayments, paid: renderPaid, calendar: renderCalendar, report: renderReport, settings: renderSettings }[ui.view] || renderPayments)();
   fitKpis();
+  if (ui.view === 'settings' && cloudReady() && ui.cloudBackups === null && !ui.cloudBackupsLoading && !ui.cloudBackupsError) setTimeout(() => loadCloudBackups(), 0);
   $('#fab').classList.toggle('hidden', ui.view === 'settings');
   renderRight(); renderSide();
   if (focusSearch) { const i = $('#searchInput'); if (i) { i.focus(); try { i.setSelectionRange(caret, caret); } catch (_) {} } }
@@ -774,22 +798,29 @@ function exportCsv(all = false) {
 }
 function backupObj() { return { app: 'moi-finansy', version: APP_VERSION, exportedAt: new Date().toISOString(), payments: db.payments }; }
 function exportJson() { download(`moi-finansy-backup-${todayStr()}.json`, JSON.stringify(backupObj(), null, 2), 'application/json'); toast('Резервная копия сохранена'); }
+// Замена данных копией: записи, которых нет в копии, помечаются удалёнными (tombstone), записи копии получают новое время изменения,
+// поэтому восстановление корректно расходится по облаку на все устройства. Перед заменой сохраняется локальная страховочная копия.
+function restorePayments(arr) {
+  try { localStorage.setItem('mf_pre_restore_backup', JSON.stringify(backupObj())); } catch (_) {}
+  const t = nowMs(); const ids = new Set(arr.map((p) => p.id)); const changed = [];
+  db.payments.forEach((p) => { if (!ids.has(p.id) && !p.deleted) { p.deleted = true; p.updatedAt = t; changed.push(p.id); } });
+  const keep = db.payments.filter((p) => !ids.has(p.id));
+  const secKey = (v) => (SECTIONS[v] ? v : (Object.keys(SECTIONS).find((k) => SECTIONS[k].toLowerCase() === String(v || '').trim().toLowerCase()) || 'other'));
+  const incoming = arr.map((p) => Object.assign(makePayment({}), p, { section: secKey(p.section), updatedAt: t }));
+  db.payments = keep.concat(incoming); incoming.forEach((p) => changed.push(p.id));
+  persist(changed);
+}
+const validPayments = (arr) => Array.isArray(arr) && !arr.some((p) => !p || !p.id || !p.date || typeof p.to !== 'string');
 function importJsonFile(file) {
   const r = new FileReader();
   r.onload = async () => {
     let data; try { data = JSON.parse(r.result); } catch (_) { toast('Файл не похож на резервную копию'); return; }
     const arr = Array.isArray(data) ? data : data.payments;
-    if (!Array.isArray(arr) || arr.some((p) => !p || !p.id || !p.date || typeof p.to !== 'string')) { toast('В файле нет корректных платежей'); return; }
+    if (!validPayments(arr)) { toast('В файле нет корректных платежей'); return; }
     const n = arr.filter((p) => !p.deleted).length;
     const ok = await dialog({ icon: 'undo', tone: 'blue', title: 'Восстановить из копии?', text: `В файле ${payWord(n)}. Текущие данные будут заменены данными из файла.`, okText: 'Восстановить' });
     if (!ok) return;
-    const t = nowMs(); const ids = new Set(arr.map((p) => p.id)); const changed = [];
-    db.payments.forEach((p) => { if (!ids.has(p.id) && !p.deleted) { p.deleted = true; p.updatedAt = t; changed.push(p.id); } });
-    const keep = db.payments.filter((p) => !ids.has(p.id));
-    const secKey = (v) => (SECTIONS[v] ? v : (Object.keys(SECTIONS).find((k) => SECTIONS[k].toLowerCase() === String(v || '').trim().toLowerCase()) || 'other'));
-    const incoming = arr.map((p) => Object.assign(makePayment({}), p, { section: secKey(p.section), updatedAt: t }));
-    db.payments = keep.concat(incoming); incoming.forEach((p) => changed.push(p.id));
-    persist(changed); toast('Данные восстановлены'); render();
+    restorePayments(arr); toast('Данные восстановлены'); render();
   };
   r.readAsText(file);
 }
@@ -903,10 +934,19 @@ const Drive = {
   },
   async update(id, content) { await this.api(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: content }); }
 };
+// Слияние по id (v1.2.0): побеждает запись со строго большим updatedAt; при равенстве не удалённая, иначе пришедшая.
+// Локальные записи никогда не выбрасываются: удаление приходит только как tombstone (deleted: true) с более новым временем.
 function mergePayments(local, remote) {
-  const m = new Map(); local.forEach((p) => m.set(p.id, p));
+  const m = new Map(); (local || []).forEach((p) => { if (p && p.id) m.set(p.id, p); });
   let fromRemote = 0;
-  (remote || []).forEach((r) => { const l = m.get(r.id); if (!l || (r.updatedAt || 0) > (l.updatedAt || 0)) { m.set(r.id, r); fromRemote++; } });
+  (remote || []).forEach((r) => {
+    if (!r || !r.id) return;
+    const l = m.get(r.id);
+    if (!l) { m.set(r.id, r); fromRemote++; return; }
+    const a = +l.updatedAt || 0, b = +r.updatedAt || 0;
+    const take = b > a || (b === a && ((!!l.deleted && !r.deleted) || (!!l.deleted === !!r.deleted)));
+    if (take && JSON.stringify(l) !== JSON.stringify(r)) { m.set(r.id, r); fromRemote++; }
+  });
   return { list: [...m.values()], fromRemote };
 }
 async function syncNow({ interactive = false } = {}) {
@@ -946,6 +986,134 @@ async function driveConnect() {
   render();
 }
 
+/* ---------- Облачная синхронизация iPhone и ПК (v1.2.0, личный сервер Cloudflare) ---------- */
+const cloudReady = () => !!(settings.cloudSyncEnabled && settings.pushToken && settings.pushUrl);
+async function cloudFetch(path, opts = {}) {
+  if (!settings.pushUrl || !settings.pushToken) throw new Error('Укажите ключ доступа к облаку');
+  const headers = { 'X-App-Token': settings.pushToken };
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  let r;
+  try { r = await fetch(settings.pushUrl + path, { method: opts.method || 'GET', headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined, cache: 'no-store' }); }
+  catch (_) { throw new Error('Нет связи с сервером'); }
+  if (r.status === 401) throw new Error('Неверный ключ доступа к облаку');
+  if (r.status === 404) throw new Error('На сервере нет данных');
+  if (!r.ok) throw new Error('Сервер: ошибка ' + r.status);
+  try { return await r.json(); } catch (_) { throw new Error('Сервер вернул неверный ответ'); }
+}
+let cloudBusy = false, cloudAgain = false, cloudTimer = null;
+function scheduleCloudSync() { if (!cloudReady()) return; clearTimeout(cloudTimer); cloudTimer = setTimeout(() => cloudSyncNow({ silent: true }), 1500); }
+async function cloudSyncNow({ silent = false } = {}) {
+  if (!cloudReady()) { if (!silent) toast('Введите ключ доступа к облаку и включите синхронизацию', 3200); return false; }
+  if (cloudBusy) { cloudAgain = true; return false; }
+  if (!navigator.onLine) { ui.online = false; renderSyncBadges(); if (!silent) toast('Нет сети. Данные сохранены на устройстве и отправятся, когда появится интернет', 3200); return false; }
+  cloudBusy = true; ui.cloudSyncing = true; renderSyncBadges();
+  const started = nowMs(); let ok = false; let needRender = false;
+  try {
+    // Страховочная копия перед самой первой синхронизацией на этом устройстве
+    if (!localStorage.getItem(PRE_SYNC_KEY) && db.payments.length > 0) localStorage.setItem(PRE_SYNC_KEY, JSON.stringify(backupObj()));
+    const res = await cloudFetch('/sync', { method: 'POST', body: { payments: db.payments, updatedAt: db.updatedAt || nowMs(), updatedBy: settings.deviceId, version: APP_VERSION } });
+    if (!res || !res.ok || !res.data || !Array.isArray(res.data.payments)) throw new Error('Сервер вернул неверный ответ');
+    const { list, fromRemote } = mergePayments(db.payments, res.data.payments); // ни одна локальная запись не теряется
+    db.payments = list; if (fromRemote) db.updatedAt = nowMs(); save(K.db, db);
+    queue = queue.filter((q) => q.ts > started); save(K.queue, queue);
+    settings.cloudLastSync = nowMs(); settings.cloudLastError = ''; saveSettings();
+    ok = true;
+    if (fromRemote) { schedulePushUpload(); updateBadge(); }
+    needRender = fromRemote > 0 || ui.view === 'settings';
+    if (!silent) toast('Синхронизировано · ' + live().length + ' ' + plural(live().length, 'запись', 'записи', 'записей'));
+  } catch (e) {
+    settings.cloudLastError = e.message || 'Ошибка синхронизации'; saveSettings();
+    if (!silent) toast(settings.cloudLastError, 3200);
+    needRender = ui.view === 'settings';
+  } finally {
+    cloudBusy = false; ui.cloudSyncing = false;
+    const typing = ui.view === 'settings' && document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+    if (needRender && !typing) render(); else renderSyncBadges();
+    if (cloudAgain) { cloudAgain = false; setTimeout(() => cloudSyncNow({ silent: true }), 300); }
+  }
+  return ok;
+}
+async function cloudOn() {
+  readSettingsInputs();
+  if (!settings.pushToken) { toast('Введите ключ доступа к облаку', 3000); const i = $('#cloudToken'); if (i) i.focus(); return; }
+  if (!navigator.onLine) { toast('Нет сети. Включите синхронизацию, когда появится интернет', 3200); return; }
+  try { await cloudFetch('/sync'); } catch (e) { settings.cloudLastError = e.message; saveSettings(); toast(e.message, 3500); render(); return; }
+  settings.cloudSyncEnabled = true; settings.cloudLastError = ''; saveSettings();
+  const ok = await cloudSyncNow({ silent: true });
+  toast(ok ? 'Синхронизация включена · ' + live().length + ' ' + plural(live().length, 'запись', 'записи', 'записей') + ' в облаке' : (settings.cloudLastError || 'Не удалось синхронизировать'), 3200);
+  ui.cloudBackups = null; render();
+  loadCloudBackups();
+}
+function cloudOff() {
+  settings.cloudSyncEnabled = false; settings.cloudLastError = ''; saveSettings();
+  ui.cloudBackups = null; clearTimeout(cloudTimer);
+  toast('Синхронизация отключена. Данные остались на устройстве', 3000); render();
+}
+async function loadCloudBackups(manual = false) {
+  if (!cloudReady() || ui.cloudBackupsLoading) return;
+  ui.cloudBackupsLoading = true; ui.cloudBackupsError = ''; renderCloudBackups();
+  try { const r = await cloudFetch('/backups'); ui.cloudBackups = Array.isArray(r.backups) ? r.backups : []; if (manual) toast('Список копий обновлён'); }
+  catch (e) { ui.cloudBackupsError = e.message; if (manual) toast(e.message, 3200); }
+  ui.cloudBackupsLoading = false; renderCloudBackups();
+}
+async function cloudBackupNow() {
+  if (!cloudReady()) return;
+  try {
+    await cloudSyncNow({ silent: true });
+    const r = await cloudFetch('/backups/now', { method: 'POST' });
+    toast('Копия на сервере создана · ' + payWord(r.backup ? (r.backup.liveCount ?? r.backup.count) : live().length));
+    ui.cloudBackups = null; await loadCloudBackups();
+  } catch (e) { toast(e.message, 3200); }
+}
+async function cloudBackupGet(id) { const snap = await cloudFetch('/backups/' + encodeURIComponent(id)); if (!snap || !validPayments(snap.payments)) throw new Error('Копия повреждена'); return snap; }
+async function cloudBackupDownload(id) {
+  try { const snap = await cloudBackupGet(id); download('moi-finansy-server-' + id + '.json', JSON.stringify(snap, null, 2), 'application/json'); toast('Копия скачана'); }
+  catch (e) { toast(e.message, 3200); }
+}
+async function cloudBackupRestore(id) {
+  let snap; try { snap = await cloudBackupGet(id); } catch (e) { toast(e.message, 3200); return; }
+  const meta = (ui.cloudBackups || []).find((b) => b.id === id);
+  const n = snap.payments.filter((p) => !p.deleted).length;
+  const ok = await dialog({ icon: 'undo', tone: 'blue', title: 'Восстановить копию с сервера?', text: 'Копия от ' + esc(meta ? fmtDT(meta.createdAt) : id) + ', в ней ' + payWord(n) + '. Текущие данные будут заменены на всех устройствах. Перед заменой на этом устройстве сохранится страховочная копия.', okText: 'Восстановить' });
+  if (!ok) return;
+  restorePayments(snap.payments); render();
+  const synced = await cloudSyncNow({ silent: true });
+  toast(synced ? 'Данные восстановлены из копии и синхронизированы' : 'Данные восстановлены. Синхронизация пройдёт, когда появится связь', 3200);
+}
+function backupsListHtml() {
+  if (ui.cloudBackupsError) return '<p class="h bk-msg">Не удалось загрузить список: ' + esc(ui.cloudBackupsError) + '</p>';
+  if (!ui.cloudBackups) return '<p class="h bk-msg">Загрузка списка…</p>';
+  if (!ui.cloudBackups.length) return '<p class="h bk-msg">Копий пока нет. Первая появится в течение 4 часов после синхронизации, или нажмите «Создать копию сейчас».</p>';
+  return ui.cloudBackups.map((b) => {
+    const n = b.liveCount ?? b.count ?? 0;
+    return '<div class="bk-row"><div class="bk-t">' + esc(fmtDT(b.createdAt)) + '<small>' + payWord(n) + ' · ' + (b.kind === 'manual' ? 'Вручную' : 'Авто') + '</small></div>'
+      + '<div class="bk-a"><button class="btn sm" data-action="cloudBackupDownload" data-id="' + esc(b.id) + '">Скачать</button><button class="btn sm ghost" data-action="cloudBackupRestore" data-id="' + esc(b.id) + '">Восстановить</button></div></div>';
+  }).join('');
+}
+function renderCloudBackups() { const el = $('#cloudBackupList'); if (el) el.innerHTML = backupsListHtml(); }
+function cloudStatus() {
+  if (!settings.cloudSyncEnabled) return { dot: 'gray', title: 'Выключена', sub: 'Данные хранятся только на этом устройстве' };
+  if (!settings.pushToken) return { dot: 'orange', title: 'Нужен ключ доступа', sub: 'Введите ключ доступа к облаку' };
+  if (!ui.online) return { dot: 'orange', title: 'Включена · оффлайн', sub: 'Изменения сохранены на устройстве и отправятся, когда появится сеть' };
+  if (ui.cloudSyncing) return { dot: 'blue', title: 'Синхронизация…', sub: 'Записей: ' + live().length };
+  if (settings.cloudLastError) return { dot: 'red', title: 'Ошибка: ' + settings.cloudLastError, sub: 'Данные на устройстве не тронуты' };
+  return { dot: '', title: settings.cloudLastSync ? 'Включена · синхронизировано' : 'Включена · ждёт синхронизации', sub: (settings.cloudLastSync ? 'Последняя синхронизация ' + fmtDT(settings.cloudLastSync) + ' · ' : '') + 'записей: ' + live().length };
+}
+
+/* ---------- обновление приложения (Service Worker) ---------- */
+let swRegistration = null;
+async function checkUpdate() {
+  if (!('serviceWorker' in navigator)) { toast('Обновления недоступны в этом браузере'); return; }
+  try {
+    const reg = swRegistration || await navigator.serviceWorker.getRegistration();
+    if (!reg) { toast('Приложение ещё не установлено, обновите страницу'); return; }
+    toast('Проверка обновлений…', 4000);
+    await reg.update();
+    if (reg.installing || reg.waiting) { toast('Найдено обновление, приложение перезапустится', 4000); if (reg.waiting) reg.waiting.postMessage({ type: 'skipWaiting' }); }
+    else toast('У вас последняя версия ' + APP_VERSION);
+  } catch (_) { toast('Не удалось проверить обновления. Проверьте интернет', 3200); }
+}
+
 /* ---------- Web Push ---------- */
 function urlB64ToUint8(b64) { const p = '='.repeat((4 - b64.length % 4) % 4); const s = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...s].map((c) => c.charCodeAt(0))); }
 async function swReg() { if (!('serviceWorker' in navigator)) throw new Error('Service Worker не поддерживается'); return navigator.serviceWorker.ready; }
@@ -966,6 +1134,8 @@ function readSettingsInputs() {
   const v = (id) => { const el = $('#' + id); return el ? el.value.trim() : null; };
   const map = { gClientId: 'driveClientId', pushUrl: 'pushUrl', vapidKey: 'vapidKey', pushToken: 'pushToken' };
   Object.entries(map).forEach(([id, key]) => { const x = v(id); if (x !== null) settings[key] = key === 'pushUrl' ? x.replace(/\/+$/, '') : x; });
+  // Единый ключ: поля «Ключ доступа к облаку» и push-ключа выравнивает обработчик input, облачное поле главное
+  const ct = v('cloudToken'); if (ct !== null) settings.pushToken = ct;
   const mode = $('#gMode'); if (mode && mode.value !== settings.driveMode) { settings.driveMode = mode.value; settings.driveFileId = ''; }
   saveSettings();
 }
@@ -1072,6 +1242,14 @@ document.addEventListener('click', async (e) => {
     case 'pushOff': pushOff(); break;
     case 'pushResend': readSettingsInputs(); uploadSchedule(true); break;
     case 'pushTest': readSettingsInputs(); pushFetch('/test', {}).then(() => toast('Сервер отправил тестовое уведомление')).catch((er) => toast(er.message, 3200)); break;
+    case 'cloudOn': cloudOn(); break;
+    case 'cloudOff': cloudOff(); break;
+    case 'cloudSync': readSettingsInputs(); cloudSyncNow({ silent: false }); break;
+    case 'cloudBackupNow': readSettingsInputs(); cloudBackupNow(); break;
+    case 'cloudBackupsRefresh': loadCloudBackups(true); break;
+    case 'cloudBackupDownload': cloudBackupDownload(el.dataset.id); break;
+    case 'cloudBackupRestore': cloudBackupRestore(el.dataset.id); break;
+    case 'checkUpdate': checkUpdate(); break;
     case 'wipe': {
       const ok = await dialog({ icon: 'trash', tone: 'red', title: 'Удалить все данные?', text: 'Все платежи на этом устройстве будут удалены. Сначала рекомендуем сохранить резервную копию.', okText: 'Удалить', okClass: 'del' });
       if (ok) { const ids = []; db.payments.forEach((p) => { if (!p.deleted) { p.deleted = true; touch(p); ids.push(p.id); } }); persist(ids); toast('Данные удалены'); render(); }
@@ -1079,10 +1257,13 @@ document.addEventListener('click', async (e) => {
     }
   }
 });
-document.addEventListener('input', (e) => { if (e.target.id === 'searchInput') { ui.search = e.target.value; render(); } });
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'searchInput') { ui.search = e.target.value; render(); }
+  if (e.target.id === 'cloudToken' || e.target.id === 'pushToken') { const other = $(e.target.id === 'cloudToken' ? '#pushToken' : '#cloudToken'); if (other) other.value = e.target.value; }
+});
 document.addEventListener('change', (e) => {
   if (e.target.id === 'pinToggle') { e.target.checked ? setupPin() : disablePin(); }
-  if (['gClientId', 'pushUrl', 'vapidKey', 'pushToken', 'gMode'].includes(e.target.id)) readSettingsInputs();
+  if (['gClientId', 'pushUrl', 'vapidKey', 'pushToken', 'cloudToken', 'gMode'].includes(e.target.id)) readSettingsInputs();
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && ($('#scopeOverlay') || $('#modalRoot').innerHTML)) { const c = $('#scopeCancel') || $('#dlgCancel') || $('#fCancel'); if (c) c.click(); }
@@ -1090,7 +1271,7 @@ document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && $('#fSave')) $('#fSave').click();
 });
 $('#fileInput').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importJsonFile(f); e.target.value = ''; });
-window.addEventListener('online', () => { ui.online = true; renderSyncBadges(); syncNow(); uploadSchedule(); });
+window.addEventListener('online', () => { ui.online = true; renderSyncBadges(); syncNow(); uploadSchedule(); if (cloudReady()) cloudSyncNow({ silent: true }); });
 window.addEventListener('offline', () => { ui.online = false; renderSyncBadges(); });
 let lastHidden = 0;
 document.addEventListener('visibilitychange', () => {
@@ -1098,13 +1279,35 @@ document.addEventListener('visibilitychange', () => {
   if (settings.pinEnabled && lastHidden && nowMs() - lastHidden > 5 * 60000 && !$('#lockScreen')) lockIfNeeded();
   if (ui.view !== 'settings') render();
   if (queue.length) syncNow();
+  if (cloudReady()) cloudSyncNow({ silent: true });
+  if (swRegistration) swRegistration.update().catch(() => {});
 });
 let lastBp = isDesktop();
 window.addEventListener('resize', () => { const d = isDesktop(); if (d !== lastBp) { lastBp = d; render(); } else fitKpis(); });
 
 /* ---------- старт ---------- */
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('sw.js').catch((err) => console.warn('SW:', err));
+  // v1.2.0: sw.js всегда проверяется по сети (updateViaCache: 'none'); новая версия сама активируется и страница один раз перезагружается
+  const hadController = !!navigator.serviceWorker.controller;
+  let swReloaded = false;
+  const modalOpen = () => !!($('#modalRoot').innerHTML || $('#lockScreen') || $('#scopeOverlay'));
+  const reloadForUpdate = () => {
+    if (swReloaded) return;
+    if (modalOpen()) { setTimeout(reloadForUpdate, 3000); return; } // не мешаем, пока открыта форма или окно
+    swReloaded = true;
+    try { if (ui.view === 'settings') readSettingsInputs(); } catch (_) {}
+    location.reload();
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || swReloaded) return; // первая установка: перезагрузка не нужна
+    let n = 0; try { n = +sessionStorage.getItem('mf_sw_reloads') || 0; } catch (_) {}
+    if (n >= 2) return; // защита от зацикливания в пределах сеанса
+    try { sessionStorage.setItem('mf_sw_reloads', String(n + 1)); } catch (_) {}
+    reloadForUpdate();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then((reg) => { swRegistration = reg; setInterval(() => reg.update().catch(() => {}), 30 * 60000); })
+    .catch((err) => console.warn('SW:', err));
 }
 render();
 lockIfNeeded();
@@ -1113,4 +1316,5 @@ setInterval(checkLocalReminders, 30000); setTimeout(checkLocalReminders, 3000);
 setInterval(() => { if (todayStr() !== render._day) { render._day = todayStr(); if (!$('#modalRoot').innerHTML) render(); } }, 60000); render._day = todayStr();
 if (settings.driveConnected && navigator.onLine) setTimeout(() => syncNow(), 1200);
 if (settings.pushEnabled) setTimeout(() => uploadSchedule(), 4000);
-window.MF = { version: APP_VERSION, get db() { return db; }, get queue() { return queue; }, syncState, reminderList, csvOf };
+if (cloudReady()) setTimeout(() => cloudSyncNow({ silent: true }), 600);
+window.MF = { version: APP_VERSION, get db() { return db; }, get queue() { return queue; }, get settings() { return settings; }, syncState, reminderList, csvOf, mergePayments, cloudSyncNow };
